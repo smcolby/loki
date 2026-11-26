@@ -481,8 +481,8 @@ async def test_generate_streams_pcm_and_saves_the_output(client, breeze_env):
     assert logged(breeze_env)[0]["text"] == "Hello there."
 
 
-async def test_generate_speaks_long_text_in_chunks_with_pauses_and_new_seeds(client, breeze_env):
-    """Each chunk is a separate request with the next seed, and silence separates them."""
+async def test_generate_speaks_long_text_in_chunks_with_pauses_and_one_seed(client, breeze_env):
+    """Each chunk is a separate request with the same seed, and silence separates them."""
     text = " ".join(f"Sentence number {i} is here." for i in range(40))
     chunks = sup.split_text(text)
 
@@ -493,7 +493,7 @@ async def test_generate_speaks_long_text_in_chunks_with_pauses_and_new_seeds(cli
     assert headers["X-Chunk-Count"] == str(len(chunks))
     requests = logged(breeze_env)
     assert [item["text"] for item in requests] == [piece for piece, _ in chunks]
-    assert [int(item["seed"]) for item in requests] == [100 + i for i in range(len(chunks))]
+    assert [int(item["seed"]) for item in requests] == [100] * len(chunks)
     pauses = sum(int(pause * 24000) * 2 for _, pause in chunks)
     assert len(body) == len(chunks) * 4 * 24000 * 2 + pauses
 
@@ -1009,7 +1009,7 @@ async def test_a_job_speaks_every_chapter_into_a_library_output(
     # 11 characters, a 0.8 s pause, then 25 characters at 0.075 s each
     assert by_title["My book - 01 Chapter One"]["duration_s"] == pytest.approx(3.5, abs=0.06)
     assert done["chapters"][0]["output_id"] == by_title["My book - 01 Chapter One"]["id"]
-    assert [entry["seed"] for entry in logged(breeze_env)] == ["42", "43", "42", "43"]
+    assert [entry["seed"] for entry in logged(breeze_env)] == ["42"] * 4
     assert done["retries"] == 0
     assert [chapter["retries"] for chapter in done["chapters"]] == [[], []]
     assert not list((tmp_path / "data" / "jobs" / job["id"] / "chunks").iterdir())
@@ -1317,7 +1317,7 @@ async def test_a_job_speaks_on_both_processes_and_keeps_each_chapter_in_order(
     assert (done["chunks_done"], done["chars_done"]) == (4, done["chars_total"])
     requests = logged(breeze_env)
     assert len({entry["port"] for entry in requests}) == 2
-    assert sorted(entry["seed"] for entry in requests) == ["42", "42", "43", "43"]
+    assert [entry["seed"] for entry in requests] == ["42"] * 4
     texts = []
     for chapter in done["chapters"]:
         meta = json.loads(

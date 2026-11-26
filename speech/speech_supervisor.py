@@ -1161,7 +1161,7 @@ class Supervisor:
             try:
                 for index, (piece, pause) in enumerate(chunks):
                     self.progress = {"chunk": index + 1, "chunks": len(chunks)}
-                    upstream = await self._speak(piece, settings["seed"] + index, settings, voice)
+                    upstream = await self._speak(piece, settings["seed"], settings, voice)
                     start, size, carry = written, 0, b""
                     try:
                         async for block in upstream.content.iter_chunked(16384):
@@ -1186,7 +1186,7 @@ class Supervisor:
                             "text": piece,
                             "start_s": round(start / 2 / SAMPLE_RATE, 2),
                             "end_s": round((start + size) / 2 / SAMPLE_RATE, 2),
-                            "seed": settings["seed"] + index,
+                            "seed": settings["seed"],
                         }
                     )
             except (ChunkError, ClientError, TimeoutError) as exc:
@@ -1383,7 +1383,6 @@ class Supervisor:
     async def _speak_checked(
         self,
         text: str,
-        index: int,
         settings: dict[str, Any],
         voice: dict[str, Any] | None,
         child: Child | None = None,
@@ -1410,7 +1409,7 @@ class Supervisor:
         failure = ""
         failed: list[str] = []
         for attempt in range(JOB_ATTEMPTS):
-            seed = (settings["seed"] + index + attempt * RETRY_SEED_STEP) % SEED_MODULUS
+            seed = (settings["seed"] + attempt * RETRY_SEED_STEP) % SEED_MODULUS
             try:
                 upstream = await self._speak(text, seed, settings, voice, child)
                 try:
@@ -1576,9 +1575,7 @@ class Supervisor:
                         "chapters": len(plan),
                     }
                     started = time.monotonic()
-                    pcm, warning, failed = await self._speak_checked(
-                        text, index, settings, voice, worker
-                    )
+                    pcm, warning, failed = await self._speak_checked(text, settings, voice, worker)
                     self.jobs.write_chunk(job_id, number, index, pcm)
                     finished = time.monotonic()
                     seconds = len(pcm) / 2 / SAMPLE_RATE
