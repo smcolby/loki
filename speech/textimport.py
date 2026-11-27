@@ -79,10 +79,18 @@ PROMO_TEXT = re.compile(
     re.IGNORECASE,
 )
 
-# Chapter titles that open a part of a book ("Part One", "BOOK ONE: 1805", "Volume II")
+# Number words that can follow "Part", "Book" or "Volume": one to ninety-nine, and ordinals to fifth
+NUMBER_WORD = (
+    r"(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
+    r"|fifteen|sixteen|seventeen|eighteen|nineteen|first|second|third|fourth|fifth"
+    r"|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+    r"(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?)"
+)
+
+# Chapter titles that open a part of a book ("Part One", "BOOK ONE: 1805", "First Epilogue")
 PART_TITLE = re.compile(
-    r"(?i:part|book|volume)\s+(?:\d+|[IVXLCDM]+|(?i:one|two|three|four|five|six|seven|eight"
-    r"|nine|ten|eleven|twelve|first|second|third|fourth|fifth))\b.*"
+    rf"(?i:part|book|volume)\s+(?:\d+|[IVXLCDM]+|{NUMBER_WORD})\b.*"
+    r"|(?i:(?:first|second|third)\s+epilogue\b.*)"
 )
 
 # Chapter titles that follow the last part of a book rather than belong to it

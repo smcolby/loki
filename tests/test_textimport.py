@@ -460,6 +460,26 @@ def test_import_epub_keeps_text_on_a_part_page_as_a_chapter_of_that_part():
     ]
 
 
+@pytest.mark.parametrize(
+    "title",
+    [
+        "BOOK THIRTEEN: 1812",
+        "BOOK FIFTEEN: 1812 - 13",
+        "Volume Twenty-One",
+        "Part Ninety Nine",
+        "FIRST EPILOGUE: 1813 - 20",
+        "SECOND EPILOGUE",
+    ],
+)
+def test_import_epub_reads_any_number_word_or_a_numbered_epilogue_as_a_part(title):
+    """Parts beyond "twelve" and the epilogues of a long novel are parts, not dropped pages."""
+    book = part_book(
+        [(title, f"<p>{title}</p>"), ("Alpha", "<p>A words.</p>"), ("Beta", "<p>B words.</p>")]
+    )
+
+    assert [c.get("part") for c in book.chapters] == [title.title(), title.title()]
+
+
 @pytest.mark.parametrize("title", ["Book Reviews", "Part Time Work", "Volume of Sound", "Part"])
 def test_import_epub_does_not_read_a_chapter_as_a_part_without_a_number(title):
     """Only "Part", "Book" or "Volume" followed by a number or numeral opens a part."""
