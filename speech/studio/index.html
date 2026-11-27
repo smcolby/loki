@@ -123,7 +123,7 @@
   <section id="tab-narrate" hidden>
     <div class="panel">
       <h2>Narrate a document</h2>
-      <p class="muted">Paste text, or load an EPUB, .txt or .md file to read its chapters into the box below for review. Start each chapter with a line such as <code># Chapter title</code> (one or two # signs). Each chapter becomes a separate audio file in the Library, so a long job can run overnight and be played chapter by chapter. A job saves every part as it is made and can be stopped and resumed. While a job runs, Breeze occupies the GPU: Open WebUI and agent requests wait 2 minutes and then fail, so avoid them until the job is done or stopped.</p>
+      <p class="muted">Paste text, or load an EPUB, .txt or .md file to read its chapters into the box below for review. Start each chapter with a line such as <code># Chapter title</code> (one or two # signs). To group chapters into parts, write a part title as <code># Part title</code> with no text under it, followed by <code>## Chapter title</code> lines; the part title is read once, before the part's first chapter. Each chapter becomes a separate audio file in the Library, so a long job can run overnight and be played chapter by chapter. A job saves every part as it is made and can be stopped and resumed. While a job runs, Breeze occupies the GPU: Open WebUI and agent requests wait 2 minutes and then fail, so avoid them until the job is done or stopped.</p>
       <div class="row">
         <div><label for="nTitle">Title</label><input type="text" id="nTitle" maxlength="80" placeholder="Used in each chapter's file name"></div>
         <div><label for="nFile">Book or text file (optional)</label><input type="file" id="nFile" accept=".epub,.txt,.md,application/epub+zip,text/plain,text/markdown"></div>
@@ -516,7 +516,7 @@ async function refreshJobs() {
       const links = chapter.output_id
         ? ["wav", "m4a", "mp3"].map((format) => el("a", { href: api(`outputs/${chapter.output_id}/audio?format=${format}`), download: "" }, format.toUpperCase()))
         : [el("span", { class: "muted" }, `${chapter.chunks_done} of ${chapter.chunks_total} parts`)];
-      return el("div", { class: "meta" }, el("span", {}, `${number + 1}. ${chapter.title}`), ...links);
+      return el("div", { class: "meta" }, el("span", {}, `${number + 1}. ${chapter.part ? `${chapter.part}: ` : ""}${chapter.title}`), ...links);
     });
     const warnings = job.chapters.flatMap((chapter) => chapter.warnings.map((w) => `${chapter.title}, ${w}`));
     const restartable = ["ready", "paused", "interrupted", "failed"].includes(job.state);

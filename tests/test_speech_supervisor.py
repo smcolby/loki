@@ -927,6 +927,34 @@ async def test_create_job_can_leave_headings_unspoken(client, tmp_path):
     assert job["chunks_total"] == 2
 
 
+PARTS_BOOK = (
+    "# Part One\n## Alpha\nAlpha words here.\n## Beta\nBeta words here.\n"
+    "# Part Two\n## Gamma\nGamma words here."
+)
+
+
+async def test_create_job_reads_a_part_title_only_before_the_parts_first_chapter(client, tmp_path):
+    """The part is spoken once, ahead of the chapter title that opens the part."""
+    _, job = await create_job(client, PARTS_BOOK, title="Epic")
+
+    plan = narration.JobStore(tmp_path / "data").plan(job["id"])
+    assert [[text for text, _ in chunks] for chunks in plan] == [
+        ["Part One", "Alpha", "Alpha words here."],
+        ["Beta", "Beta words here."],
+        ["Part Two", "Gamma", "Gamma words here."],
+    ]
+    assert [chapter["part"] for chapter in job["chapters"]] == ["Part One", "Part One", "Part Two"]
+
+
+async def test_create_job_leaves_a_part_title_unspoken_with_the_headings(client, tmp_path):
+    """With speak_titles off, parts are recorded but not read."""
+    _, job = await create_job(client, PARTS_BOOK, title="Epic", speak_titles=False)
+
+    plan = narration.JobStore(tmp_path / "data").plan(job["id"])
+    assert [[text for text, _ in chunks] for chunks in plan][0] == ["Alpha words here."]
+    assert job["chapters"][0]["part"] == "Part One"
+
+
 async def test_create_job_does_not_read_a_title_nobody_wrote(client, tmp_path):
     """Text before the first heading is a chapter named for the job, and is not announced."""
     _, job = await create_job(
@@ -1020,6 +1048,31 @@ async def test_a_job_speaks_every_chapter_into_a_library_output(
         f"/api/outputs/{by_title['My book - 01 Chapter One']['id']}/audio?format=m4a"
     )
     assert exported.status == 200
+
+
+async def test_a_job_with_parts_titles_each_output_with_its_part_and_a_continuous_number(
+    client, breeze_env, paced
+):
+    """Numbers run across the whole book while each title shows the part it belongs to."""
+    _, job = await create_job(client, PARTS_BOOK, title="Epic")
+
+    await start_job(client, job["id"])
+    done = await wait_for_state(client, job["id"], ("done", "failed"))
+
+    assert done["state"] == "done"
+    outputs = (await (await client.get("/api/outputs")).json())["outputs"]
+    assert sorted(output["title"] for output in outputs) == [
+        "Epic - 01 Part One - Alpha",
+        "Epic - 02 Part One - Beta",
+        "Epic - 03 Part Two - Gamma",
+    ]
+    zipped = await client.get(f"/api/jobs/{job['id']}/zip?format=m4a")
+    archive = zipfile.ZipFile(io.BytesIO(await zipped.read()))
+    assert archive.namelist() == [
+        "01 Part One - Alpha.m4a",
+        "02 Part One - Beta.m4a",
+        "03 Part Two - Gamma.m4a",
+    ]
 
 
 async def test_a_job_clones_every_chunk_from_its_voice_and_instruction(client, breeze_env, paced):

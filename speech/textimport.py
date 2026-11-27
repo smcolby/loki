@@ -225,6 +225,7 @@ def _finish(title: str, text: str, warnings: Warnings) -> Book:
     """Build the result: measure the chapters and warn when the text is over the job limits."""
     chapters = [
         {"title": chapter.title, "chars": len(chapter.body)}
+        | ({"part": chapter.part} if chapter.part else {})
         for chapter in split_chapters(text, title or "Opening")
     ]
     if len(text) > MAX_JOB_CHARS:
