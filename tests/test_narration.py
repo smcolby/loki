@@ -75,6 +75,41 @@ def test_split_chapters_groups_chapters_under_an_empty_part_heading(text, expect
     assert [(chapter.title, chapter.part) for chapter in chapters] == expected
 
 
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Short title", "Short title"),
+        ("Spaced   out \n title", "Spaced out title"),
+        (
+            "Chapter 1 Up to the Starting Line: What happened on all the continents?",
+            "Chapter 1 Up to the Starting Line",
+        ),
+        ("Word " * 20, "Word " * 11 + "Word"),
+        ("x" * 100, "x" * 60),
+        ("Ab: " + "word " * 20, "Ab: word word word word word word word word word word word"),
+        (
+            "A title of exactly the limit, with a colon: at the end " * 2,
+            "A title of exactly the limit, with a colon",
+        ),
+    ],
+    ids=[
+        "fits",
+        "spaces tidied",
+        "subtitle dropped at the colon",
+        "cut between words",
+        "one long word is cut at the limit",
+        "a colon too near the start is not a subtitle",
+        "colon found before the limit",
+    ],
+)
+def test_shorten_title_cuts_at_a_subtitle_or_a_word_boundary_within_the_limit(title, expected):
+    """A long title ends at a colon or between words, never inside a word."""
+    result = nar.shorten_title(title)
+
+    assert result == expected
+    assert len(result) <= 60
+
+
 def test_split_chapters_keeps_every_body_line_in_order():
     """Chapter bodies together contain every line that is not a heading, in order."""
     body = [f"Line {i}." for i in range(30)]

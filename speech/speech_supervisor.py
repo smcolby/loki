@@ -50,6 +50,7 @@ from narration import (
     length_error,
     new_job,
     read_json,
+    shorten_title,
     split_chapters,
     write_json,
 )
@@ -1315,13 +1316,13 @@ class Supervisor:
             # Read the part title before the first chapter of a part, then the chapter's title
             lead: list[tuple[str, float]] = []
             if speak_titles and chapter.part and chapter.part != previous_part:
-                lead.append((re.sub(r"\s+", " ", chapter.part)[:60], PARAGRAPH_PAUSE))
+                lead.append((shorten_title(chapter.part), PARAGRAPH_PAUSE))
             if speak_titles and chapter.headed:
-                lead.append((re.sub(r"\s+", " ", chapter.title)[:60], PARAGRAPH_PAUSE))
+                lead.append((shorten_title(chapter.title), PARAGRAPH_PAUSE))
             previous_part = chapter.part
             plan.append(lead + chunks)
-        titles = [re.sub(r"\s+", " ", chapter.title)[:60] for chapter in chapters]
-        parts = [re.sub(r"\s+", " ", chapter.part)[:60] for chapter in chapters]
+        titles = [shorten_title(chapter.title) for chapter in chapters]
+        parts = [shorten_title(chapter.part) for chapter in chapters]
         job = new_job(
             title, list(zip(titles, plan, strict=True)), voice, settings, speak_titles, parts
         )

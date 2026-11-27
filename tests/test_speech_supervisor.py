@@ -946,6 +946,18 @@ async def test_create_job_reads_a_part_title_only_before_the_parts_first_chapter
     assert [chapter["part"] for chapter in job["chapters"]] == ["Part One", "Part One", "Part Two"]
 
 
+async def test_create_job_shortens_a_long_chapter_title_between_words(client, tmp_path):
+    """A long title is read and recorded up to its subtitle colon, not cut inside a word."""
+    heading = (
+        "Chapter 1 Up to the Starting Line: What happened on all the continents before 11,000 B.C.?"
+    )
+    _, job = await create_job(client, f"# {heading}\nBody words here.")
+
+    plan = narration.JobStore(tmp_path / "data").plan(job["id"])
+    assert job["chapters"][0]["title"] == "Chapter 1 Up to the Starting Line"
+    assert plan[0][0][0] == "Chapter 1 Up to the Starting Line"
+
+
 async def test_create_job_leaves_a_part_title_unspoken_with_the_headings(client, tmp_path):
     """With speak_titles off, parts are recorded but not read."""
     _, job = await create_job(client, PARTS_BOOK, title="Epic", speak_titles=False)

@@ -118,6 +118,30 @@ def split_chapters(text: str, default_title: str) -> list[Chapter]:
     return chapters
 
 
+def shorten_title(title: str, limit: int = 60) -> str:
+    """Return a title of at most ``limit`` characters, cut at a subtitle colon or between words.
+
+    A cut at ``limit`` characters can stop in the middle of a word, which narration then
+    reads aloud. A title that fits is returned as written, with its spaces tidied.
+
+    Examples
+    --------
+    >>> shorten_title("Chapter 1 Up to the Starting Line: What happened on all the continents?")
+    'Chapter 1 Up to the Starting Line'
+    >>> shorten_title("An unusually long title with no subtitle that runs on and on and on and on")
+    'An unusually long title with no subtitle that runs on and on'
+    >>> shorten_title("Short:  fits")
+    'Short: fits'
+    """
+    title = re.sub(r"\s+", " ", title).strip()
+    if len(title) <= limit:
+        return title
+    colon = title.rfind(":", 8, limit)
+    space = title.rfind(" ", 0, limit + 1)
+    cut = colon if colon > 0 else space if space > 0 else limit
+    return title[:cut].rstrip(" ,;:-")
+
+
 def chapter_label(chapter: dict[str, Any]) -> str:
     """Return a chapter's title with its part in front, for output titles and file names.
 
