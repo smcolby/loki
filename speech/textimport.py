@@ -65,6 +65,17 @@ SKIP_TYPES = frozenset(
 )
 NOTE_TYPES = frozenset({"footnote", "endnote", "rearnote", "note"})
 
+# Chapter titles that open a part of a book ("Part One", "BOOK ONE: 1805", "Volume II")
+PART_TITLE = re.compile(
+    r"(?i:part|book|volume)\s+(?:\d+|[IVXLCDM]+|(?i:one|two|three|four|five|six|seven|eight"
+    r"|nine|ten|eleven|twelve|first|second|third|fourth|fifth))\b.*"
+)
+
+# Chapter titles that follow the last part of a book rather than belong to it
+END_OF_PARTS = re.compile(
+    r"(?i:epilogues?|afterword|acknowledg(?:e)?ments?|appendix\b.*|glossary|about the author)"
+)
+
 # Chapter titles that mark front and back matter, which a listener does not need read aloud
 SKIP_TITLE = re.compile(
     r"cover|title page|half[- ]?title|copyright(?: page| notice)?|contents|table of contents"
@@ -582,6 +593,10 @@ def import_epub(raw: bytes, options: Options) -> Book:
     work. Text before the first entry (cover, title page, copyright) is left out.
     Without a table of contents, or with a single entry, each file is one chapter.
 
+    An entry titled like "Part One" or "Book II: 1805" becomes a part: it is written as an
+    empty ``#`` heading, and the chapters after it as ``##`` headings, until an epilogue,
+    afterword, appendix or similar closing chapter.
+
     Parameters
     ----------
     raw : bytes
@@ -657,6 +672,7 @@ def import_epub(raw: bytes, options: Options) -> Book:
 
     # Clean the paragraphs of each chapter, and drop a first line that repeats the title
     sections = []
+    in_part = False
     for title, blocks in chapters:
         if SKIP_TITLE.fullmatch(title.strip(" .:")):
             warnings.add("front or back matter skipped", title)
@@ -668,8 +684,21 @@ def import_epub(raw: bytes, options: Options) -> Book:
             block = re.sub(r"^#{1,2}[ \t]+", "", clean_line(block, options, warnings))
             if block and not PAGE_NUMBER.match(block):
                 paragraphs.append(block)
+
+        # Write a part title as an empty ``#`` heading, without the lines that only repeat it
+        if PART_TITLE.fullmatch(title):
+            words = set(re.findall(r"\w+", title.lower()))
+            own = [p for p in paragraphs if not set(re.findall(r"\w+", p.lower())) <= words]
+            sections.append(f"# {title}")
+            if own:
+                sections.append(f"## {title}\n\n" + "\n\n".join(own))
+            in_part = True
+            continue
+
+        # Write a chapter as ``##`` inside a part, and as ``#`` before one or after its last chapter
         if paragraphs and title:
-            sections.append(f"# {title}\n\n" + "\n\n".join(paragraphs))
+            in_part = in_part and not END_OF_PARTS.fullmatch(title.strip(" .:"))
+            sections.append(f"{'##' if in_part else '#'} {title}\n\n" + "\n\n".join(paragraphs))
     return _finish(package.title, "\n\n".join(sections) + "\n", warnings)
 
 

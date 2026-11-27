@@ -301,6 +301,83 @@ def test_import_epub_reads_chapters_whose_titles_only_begin_like_front_matter(ti
     assert chapters(book) == [title, "After"]
 
 
+def part_book(entries: list[tuple[str, str]]) -> ti.Book:
+    """Import a book with one page per (title, html) entry, listed in an NCX."""
+    files = {f"{i}.xhtml": page(html) for i, (_, html) in enumerate(entries)}
+    toc = [(f"{i}.xhtml", title) for i, (title, _) in enumerate(entries)]
+
+    return ti.import_epub(make_epub(files, toc, kind="ncx"), OPTIONS)
+
+
+def test_import_epub_writes_part_entries_as_part_titles_over_their_chapters():
+    """A "Part One" entry becomes an empty # heading and its chapters become ## headings."""
+    book = part_book(
+        [
+            ("BOOK ONE: 1805", "<h1>BOOK ONE: 1805</h1>"),
+            ("Alpha", "<p>A words.</p>"),
+            ("Beta", "<p>B words.</p>"),
+            ("Part Two", "<p>PART TWO</p>"),
+            ("Gamma", "<p>G words.</p>"),
+        ]
+    )
+
+    assert book.text == (
+        "# Book One: 1805\n\n## Alpha\n\nA words.\n\n## Beta\n\nB words.\n\n"
+        "# Part Two\n\n## Gamma\n\nG words.\n"
+    )
+    assert [(c["title"], c.get("part")) for c in book.chapters] == [
+        ("Alpha", "Book One: 1805"),
+        ("Beta", "Book One: 1805"),
+        ("Gamma", "Part Two"),
+    ]
+
+
+def test_import_epub_ends_a_part_at_the_epilogue_or_another_closing_chapter():
+    """An epilogue after the last part is a chapter of its own, not part of that part."""
+    book = part_book(
+        [
+            ("Part One", "<p>Part One</p>"),
+            ("Alpha", "<p>A words.</p>"),
+            ("Epilogue", "<p>E words.</p>"),
+        ]
+    )
+
+    assert [(c["title"], c.get("part")) for c in book.chapters] == [
+        ("Alpha", "Part One"),
+        ("Epilogue", None),
+    ]
+
+
+def test_import_epub_drops_part_page_lines_that_only_repeat_the_part_title():
+    """A part page with its name on two lines gives a part title and no extra chapter."""
+    book = part_book(
+        [
+            ("PART ONE FROM EDEN TO CAJAMARCA", "<p>PART ONE</p><p>FROM EDEN TO CAJAMARCA</p>"),
+            ("Alpha", "<p>A words.</p>"),
+        ]
+    )
+
+    assert book.text == "# Part One From Eden To Cajamarca\n\n## Alpha\n\nA words.\n"
+
+
+def test_import_epub_keeps_text_on_a_part_page_as_a_chapter_of_that_part():
+    """Words on a part page are narrated, as the first chapter of the part."""
+    book = part_book([("Part One", "<p>The war begins.</p>"), ("Alpha", "<p>A words.</p>")])
+
+    assert [(c["title"], c.get("part")) for c in book.chapters] == [
+        ("Part One", "Part One"),
+        ("Alpha", "Part One"),
+    ]
+
+
+@pytest.mark.parametrize("title", ["Book Reviews", "Part Time Work", "Volume of Sound", "Part"])
+def test_import_epub_does_not_read_a_chapter_as_a_part_without_a_number(title):
+    """Only "Part", "Book" or "Volume" followed by a number or numeral opens a part."""
+    book = part_book([(title, "<p>First words.</p>"), ("After", "<p>Second words.</p>")])
+
+    assert [(c["title"], c.get("part")) for c in book.chapters] == [(title, None), ("After", None)]
+
+
 def test_import_epub_reads_each_file_as_a_chapter_when_the_table_of_contents_has_one_entry():
     """A one-entry table of contents (often just "Start") must not merge the whole book."""
     files = {
