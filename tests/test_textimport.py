@@ -246,6 +246,21 @@ def test_import_epub_leaves_out_front_and_back_matter_named_in_the_table_of_cont
 
 @pytest.mark.parametrize(
     "title",
+    ["THE FULL PROJECT GUTENBERG™ LICENSE", "Detailed Contents.", "List of Illustrations"],
+)
+def test_import_epub_leaves_out_license_and_listing_pages_from_free_ebook_sites(title):
+    """A license, a detailed table of contents and a list of figures are not narrated."""
+    files = {"a.xhtml": page("<p>Legal words.</p>"), "b.xhtml": page("<p>Story words.</p>")}
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", title), ("b.xhtml", "After")], kind="ncx"), OPTIONS
+    )
+
+    assert chapters(book) == ["After"]
+
+
+@pytest.mark.parametrize(
+    "title",
     [
         "Notes on Method",
         "The Index of Fear",

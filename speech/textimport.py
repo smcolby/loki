@@ -70,7 +70,9 @@ SKIP_TITLE = re.compile(
     r"cover|title page|half[- ]?title|copyright(?: page| notice)?|contents|table of contents"
     r"|(?:more )?praise(?: for .+)?|(?:other|more) books(?: by .+)?|books by .+|also by .+"
     r"|credits|permissions|about the publisher|index|bibliography|further readings?"
-    r"|for further reading|references|notes|endnotes|colophon",
+    r"|for further reading|references|notes|endnotes|colophon|detailed contents"
+    r"|list of (?:illustrations|figures|tables)"
+    r"|(?:the )?full project gutenberg\W{0,3}(?:tm)?\s*license",
     re.IGNORECASE,
 )
 SKIP_TAGS = frozenset({"script", "style", "head", "title", "rt", "rp", "table", "nav", "svg"})
