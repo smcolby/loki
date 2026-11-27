@@ -7,9 +7,11 @@ a job is created, so a wrong chapter split or a leftover page header can be fixe
 Plain text with ``#`` headings is imported as written; without any, lines such as
 ``Chapter 12`` become headings.
 An EPUB is read with the standard library only: chapters are cut at the anchors of its table
-of contents, and footnote markers, tables, figures, equations and non-body sections are left
-out. Every removal is reported as a warning with a count, so the review step shows what
-changed.
+of contents, and footnote markers, tables, figures, equations, non-body sections and chapters
+titled as front or back matter (Cover, Copyright, Contents, Praise, Index) are left out. Every
+removal is reported as a warning with a count, so the review step shows what changed. Layout
+damage from conversion is repaired the same way: stray control characters, bullets, dashes
+that lost their space, and sentences split across paragraphs by page breaks.
 """
 
 import io
@@ -36,7 +38,7 @@ AUTHOR_YEAR_CITATION = re.compile(
 )
 LINK = re.compile(r"(?:https?://|www\.|doi:)[^\s<>]+?(?=[.,;:!?)\]]*(?:\s|$))", re.IGNORECASE)
 PAGE_NUMBER = re.compile(r"^\W*(?:page\s+)?\d{1,4}(?:\s+of\s+\d{1,4})?\W*$", re.IGNORECASE)
-ROMAN = re.compile(r"[ivxlcdm]+", re.IGNORECASE)
+ROMAN = re.compile(r"(?=[MDCLXVI])M{0,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
 CHAPTER_LINE = re.compile(
     r"^(?:chapter|part|book|section)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven"
     r"|eight|nine|ten|eleven|twelve)\b[.:]?(?:\s+\S.{0,60})?$",
@@ -46,6 +48,9 @@ ROMAN_LINE = re.compile(r"^[IVXLCDM]{1,8}\.?$")
 HYPHEN_BREAK = re.compile(r"(\w)-\n(?=[a-z])")
 NOTE_MARKER = re.compile(r"^[\[(]?(?:\d{1,3}|[*\u2020\u2021\u00a7]+)[\])]?$")
 ENDS_A_SENTENCE = re.compile(r"[.!?:;\"'”’)]$")
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+GLUED_DASH = re.compile(r"(?<=\s)-(?=[A-Za-z])")
+STOPS_A_PARAGRAPH = re.compile(r"[.!?:;\"'”’)\]…]$")
 
 # Section types (epub:type or ARIA role) that are not body text
 SKIP_TYPES = frozenset(
@@ -64,6 +69,37 @@ SKIP_TYPES = frozenset(
     }
 )
 NOTE_TYPES = frozenset({"footnote", "endnote", "rearnote", "note"})
+
+# Phrases that mark a short page as a publisher's advertisement, not part of the book
+MAX_PROMO_CHARS = 3000
+PROMO_TEXT = re.compile(
+    r"available (?:in|at) (?:your local )?(?:book ?stores|booksellers)"
+    r"|available wherever books are sold|available as an e-?book|discover great authors"
+    r"|sign up (?:for|to) (?:our |the )?(?:newsletter|e-?mail)",
+    re.IGNORECASE,
+)
+
+# Chapter titles that open a part of a book ("Part One", "BOOK ONE: 1805", "Volume II")
+PART_TITLE = re.compile(
+    r"(?i:part|book|volume)\s+(?:\d+|[IVXLCDM]+|(?i:one|two|three|four|five|six|seven|eight"
+    r"|nine|ten|eleven|twelve|first|second|third|fourth|fifth))\b.*"
+)
+
+# Chapter titles that follow the last part of a book rather than belong to it
+END_OF_PARTS = re.compile(
+    r"(?i:epilogues?|afterword|acknowledg(?:e)?ments?|appendix\b.*|glossary|about the author)"
+)
+
+# Chapter titles that mark front and back matter, which a listener does not need read aloud
+SKIP_TITLE = re.compile(
+    r"cover|title page|half[- ]?title|copyright(?: page| notice)?|contents|table of contents"
+    r"|(?:more )?praise(?: for .+)?|(?:other|more) books(?: by .+)?|books by .+|also by .+"
+    r"|credits|permissions|about the publisher|index|bibliography|further readings?"
+    r"|for further reading|references|notes|endnotes|colophon|detailed contents"
+    r"|list of (?:illustrations|figures|tables)"
+    r"|(?:the )?full project gutenberg\W{0,3}(?:tm)?\s*license",
+    re.IGNORECASE,
+)
 SKIP_TAGS = frozenset({"script", "style", "head", "title", "rt", "rp", "table", "nav", "svg"})
 VOID_TAGS = frozenset(
     {"br", "img", "hr", "meta", "link", "input", "col", "wbr", "area", "base", "source", "track"}
@@ -170,6 +206,61 @@ def clean_line(line: str, options: Options, warnings: Warnings) -> str:
     return re.sub(r"[ \t]{2,}", " ", re.sub(r"\s+([,.;:!?])", r"\1", line)).strip()
 
 
+def tidy_paragraphs(paragraphs: list[str], warnings: Warnings) -> list[str]:
+    """Repair layout damage that book conversions leave in the paragraphs of one chapter.
+
+    Control characters are removed, a leading or inline bullet is dropped (inline bullets
+    split the paragraph into items), a dash that lost its space (``-who``) gets it back, and
+    a paragraph that stops without closing punctuation is joined to the next one when that
+    starts in lowercase, as page breaks and one-line-per-paragraph quotes split sentences.
+
+    Parameters
+    ----------
+    paragraphs : list of str
+        The chapter's paragraphs, in order.
+    warnings : Warnings
+        Receives a count and a sample for each kind of repair.
+
+    Returns
+    -------
+    list of str
+        The repaired paragraphs.
+
+    Examples
+    --------
+    >>> tidy_paragraphs(["It ends at the", "bottom -and goes on."], Warnings())
+    ['It ends at the bottom - and goes on.']
+    >>> tidy_paragraphs(["• one", "• two"], Warnings())
+    ['one', 'two']
+    """
+    items: list[tuple[str, bool]] = []
+    for text in paragraphs:
+        text, count = CONTROL_CHARS.subn("", text)
+        if count:
+            warnings.add("control character removed", "", count)
+        text = re.sub(r"[ \t]{2,}", " ", text).strip()
+        for number, item in enumerate(re.split(r"\s*•\s*", text)):
+            item, count = GLUED_DASH.subn("- ", item.strip())
+            if count:
+                warnings.add("dash spacing restored", item, count)
+            if item:
+                items.append((item, number > 0 or text.startswith("•")))
+        if text.startswith("•") or "•" in text:
+            warnings.add("bullet removed", text, text.count("•"))
+
+    # Join a paragraph that stops mid-sentence to the lowercase paragraph that continues it,
+    # but never a list item, which often starts in lowercase and ends without a full stop
+    joined: list[str] = []
+    for item, is_list_item in items:
+        stops = bool(joined) and STOPS_A_PARAGRAPH.search(joined[-1])
+        if joined and not stops and not is_list_item and item[:1].islower():
+            warnings.add("split paragraph rejoined", f"{joined[-1][-30:]} | {item[:30]}")
+            joined[-1] += " " + item
+        else:
+            joined.append(item)
+    return joined
+
+
 def _title_case(text: str) -> str:
     """Return ALL CAPS text in sentence-style capitals so it is not spelled out letter by letter."""
     if not text.isupper():
@@ -214,6 +305,7 @@ def _finish(title: str, text: str, warnings: Warnings) -> Book:
     """Build the result: measure the chapters and warn when the text is over the job limits."""
     chapters = [
         {"title": chapter.title, "chars": len(chapter.body)}
+        | ({"part": chapter.part} if chapter.part else {})
         for chapter in split_chapters(text, title or "Opening")
     ]
     if len(text) > MAX_JOB_CHARS:
@@ -404,7 +496,7 @@ def _read_package(archive: _Archive) -> _Package:
     elif ncx:
         root = _xml(archive.read(ncx), "table of contents")
         entries = []
-        for point in root.iter("{*}navPoint"):
+        for point in root.iterfind(".//{*}navPoint"):
             label = re.sub(r"\s+", " ", point.findtext("{*}navLabel/{*}text") or "").strip()
             content = point.find("{*}content")
             if label and content is not None:
@@ -547,8 +639,13 @@ class _Body(HTMLParser):
 
 
 def _clean_title(label: str) -> str:
-    """Return a chapter title on one line, without ``#`` and at most ``MAX_TITLE_CHARS`` long."""
-    return re.sub(r"\s+", " ", label.replace("#", " ")).strip()[:MAX_TITLE_CHARS]
+    """Return a chapter title on one line, in plain capitals, without ``#`` or a note asterisk.
+
+    The title is at most ``MAX_TITLE_CHARS`` long. A title in all capitals is changed to
+    capitals on each word, so that narration does not spell the words out.
+    """
+    title = re.sub(r"\s+", " ", label.replace("#", " ")).strip()[:MAX_TITLE_CHARS]
+    return _title_case(re.sub(r"\*+$", "", title).strip())
 
 
 def _same_words(a: str, b: str) -> bool:
@@ -563,7 +660,11 @@ def import_epub(raw: bytes, options: Options) -> Book:
     A chapter starts at each table of contents entry, at its anchor inside a file or at the
     start of the file, so several chapters in one file and one chapter over several files
     work. Text before the first entry (cover, title page, copyright) is left out.
-    Without a table of contents, each file is one chapter.
+    Without a table of contents, or with a single entry, each file is one chapter.
+
+    An entry titled like "Part One" or "Book II: 1805" becomes a part: it is written as an
+    empty ``#`` heading, and the chapters after it as ``##`` headings, until an epilogue,
+    afterword, appendix or similar closing chapter.
 
     Parameters
     ----------
@@ -587,13 +688,15 @@ def import_epub(raw: bytes, options: Options) -> Book:
     warnings = Warnings()
     if not package.spine:
         raise ImportFailureError("the EPUB has no readable content files")
+
+    # Ignore a table of contents with fewer than two entries, as it cannot divide a book
+    fallback = len(package.toc) < 2
     wanted: dict[str, dict[str | None, str]] = {}
-    for path, fragment, label in package.toc:
+    for path, fragment, label in [] if fallback else package.toc:
         wanted.setdefault(path, {}).setdefault(fragment, label)
 
     # Parse each content file in reading order into tokens: a chapter start or a paragraph
     stream: list[tuple[str, str]] = []
-    fallback = not package.toc
     for number, path in enumerate(package.spine, start=1):
         data = archive.read(path)
         if data is None:
@@ -605,6 +708,12 @@ def import_epub(raw: bytes, options: Options) -> Book:
         parser.close()
         if parser.types & SKIP_TYPES:
             warnings.add("section skipped", sorted(parser.types & SKIP_TYPES)[0])
+            continue
+
+        # Skip a short page that advertises other books, wherever it falls in the book
+        blocks = [value for kind, value in parser.tokens if kind == "block"]
+        if sum(map(len, blocks)) < MAX_PROMO_CHARS and any(PROMO_TEXT.search(b) for b in blocks):
+            warnings.add("promotional page skipped", " ".join(blocks))
             continue
         found = {value for kind, value in parser.tokens if kind == "mark"}
 
@@ -620,7 +729,8 @@ def import_epub(raw: bytes, options: Options) -> Book:
         for kind, value in parser.tokens:
             stream.append(("start", labels[value]) if kind == "mark" else (kind, value))
     if fallback:
-        warnings.add("no table of contents", "one chapter per file")
+        kind = "table of contents has one entry" if package.toc else "no table of contents"
+        warnings.add(kind, "one chapter per file")
 
     # Group the paragraphs under their chapter starts, dropping text that comes before the first
     chapters: list[tuple[str, list[str]]] = []
@@ -637,7 +747,11 @@ def import_epub(raw: bytes, options: Options) -> Book:
 
     # Clean the paragraphs of each chapter, and drop a first line that repeats the title
     sections = []
+    in_part = False
     for title, blocks in chapters:
+        if SKIP_TITLE.fullmatch(title.strip(" .:")):
+            warnings.add("front or back matter skipped", title)
+            continue
         paragraphs: list[str] = []
         for number, block in enumerate(blocks):
             if number == 0 and _same_words(block, title):
@@ -645,8 +759,22 @@ def import_epub(raw: bytes, options: Options) -> Book:
             block = re.sub(r"^#{1,2}[ \t]+", "", clean_line(block, options, warnings))
             if block and not PAGE_NUMBER.match(block):
                 paragraphs.append(block)
+        paragraphs = tidy_paragraphs(paragraphs, warnings)
+
+        # Write a part title as an empty ``#`` heading, without the lines that only repeat it
+        if PART_TITLE.fullmatch(title):
+            words = set(re.findall(r"\w+", title.lower()))
+            own = [p for p in paragraphs if not set(re.findall(r"\w+", p.lower())) <= words]
+            sections.append(f"# {title}")
+            if own:
+                sections.append(f"## {title}\n\n" + "\n\n".join(own))
+            in_part = True
+            continue
+
+        # Write a chapter as ``##`` inside a part, and as ``#`` before one or after its last chapter
         if paragraphs and title:
-            sections.append(f"# {title}\n\n" + "\n\n".join(paragraphs))
+            in_part = in_part and not END_OF_PARTS.fullmatch(title.strip(" .:"))
+            sections.append(f"{'##' if in_part else '#'} {title}\n\n" + "\n\n".join(paragraphs))
     return _finish(package.title, "\n\n".join(sections) + "\n", warnings)
 
 

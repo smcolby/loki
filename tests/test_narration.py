@@ -44,7 +44,70 @@ def tone(seconds: float, level: float = 0.25) -> np.ndarray:
 )
 def test_split_chapters_starts_a_chapter_at_each_heading(text, expected):
     """A line that begins with one or two hashes and a space starts a chapter."""
-    assert [tuple(chapter) for chapter in nar.split_chapters(text, "Opening")] == expected
+    chapters = nar.split_chapters(text, "Opening")
+
+    assert [(chapter.title, chapter.body, chapter.headed) for chapter in chapters] == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("# Part A\n## One\nFirst.\n## Two\nSecond.", [("One", "Part A"), ("Two", "Part A")]),
+        ("# A\n## One\nx.\n# B\n## Two\ny.", [("One", "A"), ("Two", "B")]),
+        ("# A\n## One\nx.\n# Epilogue\nz.", [("One", "A"), ("Epilogue", "")]),
+        ("Intro.\n# A\n## One\nx.", [("Opening", ""), ("One", "A")]),
+        ("## One\nx.\n# Lonely", [("One", "")]),
+        ("# Empty\n# Real\nBody.", [("Real", "")]),
+    ],
+    ids=[
+        "chapters share the part",
+        "a new part title starts a new part",
+        "a heading with text ends the part",
+        "text before the part belongs to none",
+        "a part title with no chapters is dropped",
+        "an empty heading before a heading of its own level is still dropped",
+    ],
+)
+def test_split_chapters_groups_chapters_under_an_empty_part_heading(text, expected):
+    """A # heading with no text before a ## heading names the part of the chapters after it."""
+    chapters = nar.split_chapters(text, "Opening")
+
+    assert [(chapter.title, chapter.part) for chapter in chapters] == expected
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("Short title", "Short title"),
+        ("Spaced   out \n title", "Spaced out title"),
+        (
+            "Chapter 1 Up to the Starting Line: What happened on all the continents?",
+            "Chapter 1 Up to the Starting Line",
+        ),
+        ("Word " * 20, "Word " * 11 + "Word"),
+        ("x" * 100, "x" * 60),
+        ("Ab: " + "word " * 20, "Ab: word word word word word word word word word word word"),
+        (
+            "A title of exactly the limit, with a colon: at the end " * 2,
+            "A title of exactly the limit, with a colon",
+        ),
+    ],
+    ids=[
+        "fits",
+        "spaces tidied",
+        "subtitle dropped at the colon",
+        "cut between words",
+        "one long word is cut at the limit",
+        "a colon too near the start is not a subtitle",
+        "colon found before the limit",
+    ],
+)
+def test_shorten_title_cuts_at_a_subtitle_or_a_word_boundary_within_the_limit(title, expected):
+    """A long title ends at a colon or between words, never inside a word."""
+    result = nar.shorten_title(title)
+
+    assert result == expected
+    assert len(result) <= 60
 
 
 def test_split_chapters_keeps_every_body_line_in_order():
@@ -140,6 +203,18 @@ def test_new_job_counts_chunks_and_characters_per_chapter():
     assert job["retries"] == 0
     assert [chapter["retries"] for chapter in job["chapters"]] == [[], []]
     assert nar.ID_PATTERN.fullmatch(job["id"])
+
+
+def test_new_job_records_the_part_of_each_chapter_and_defaults_to_none():
+    """Each chapter record carries its part, or an empty string when the job has none."""
+    chapters = [("One", [("A.", 0.0)]), ("Two", [("B.", 0.0)])]
+    settings = {"instruction": "", "cfg_scale": 1.0, "seed": 42}
+
+    grouped = nar.new_job("Book", chapters, None, settings, True, ["Part A", "Part B"])
+    plain = nar.new_job("Book", chapters, None, settings, True)
+
+    assert [chapter["part"] for chapter in grouped["chapters"]] == ["Part A", "Part B"]
+    assert [chapter["part"] for chapter in plain["chapters"]] == ["", ""]
 
 
 def test_job_store_round_trips_a_job_and_its_plan(tmp_path):

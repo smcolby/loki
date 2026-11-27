@@ -146,6 +146,20 @@ def test_import_epub_makes_a_chapter_for_each_table_of_contents_entry(kind):
     assert [c["chars"] for c in book.chapters] == [12, 13]
 
 
+def test_import_epub_titles_chapters_from_an_ncx_when_the_pages_have_no_headings():
+    """An EPUB 2 table of contents supplies the titles when no heading could."""
+    files = {
+        "a.xhtml": page("<p>First words.</p>"),
+        "b.xhtml": page("<p>Second words.</p>"),
+    }
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", "Alpha"), ("b.xhtml", "Beta")], kind="ncx"), OPTIONS
+    )
+
+    assert chapters(book) == ["Alpha", "Beta"]
+
+
 def test_import_epub_cuts_chapters_at_anchors_inside_one_file():
     """Several chapters in one file start at their fragment ids."""
     body = (
@@ -179,9 +193,10 @@ def test_import_epub_skips_text_before_the_first_entry_and_says_so():
     files = {
         "front.xhtml": page("<p>For my mother.</p>"),
         "a.xhtml": page("<h1>One</h1><p>First words.</p>"),
+        "b.xhtml": page("<h1>Two</h1><p>Second words.</p>"),
     }
 
-    book = ti.import_epub(make_epub(files, [("a.xhtml", "One")]), OPTIONS)
+    book = ti.import_epub(make_epub(files, [("a.xhtml", "One"), ("b.xhtml", "Two")]), OPTIONS)
 
     assert "mother" not in book.text
     assert kinds(book)["text before the first chapter skipped"] == len("For my mother.")
@@ -215,6 +230,257 @@ def test_import_epub_leaves_out_non_linear_files_and_non_body_sections():
     assert kinds(book)["section skipped"] == 2
 
 
+def test_import_epub_leaves_out_front_and_back_matter_named_in_the_table_of_contents():
+    """Cover, copyright, praise and index entries are not chapters to narrate."""
+    names = ["Cover", "Copyright", "One", "Two", "More praise for A Book", "Index"]
+    files = {f"{i}.xhtml": page(f"<p>Words {i}.</p>") for i in range(len(names))}
+
+    book = ti.import_epub(
+        make_epub(files, [(f"{i}.xhtml", name) for i, name in enumerate(names)], kind="ncx"),
+        OPTIONS,
+    )
+
+    assert chapters(book) == ["One", "Two"]
+    assert kinds(book) == {"front or back matter skipped": 4}
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("CHAPTER XII. THE END", "Chapter XII. The End"),
+        ("CIVIL RIGHTS", "Civil Rights"),
+        ("Already Mixed Case", "Already Mixed Case"),
+        ("House on Fire*", "House on Fire"),
+    ],
+    ids=["roman numeral stays", "word spelled with numeral letters", "mixed case", "note asterisk"],
+)
+def test_import_epub_title_cases_all_capital_titles_and_drops_a_note_asterisk(label, expected):
+    """Capitals on every word, numerals intact, and no footnote star in the title."""
+    files = {"a.xhtml": page("<p>First words.</p>"), "b.xhtml": page("<p>Second words.</p>")}
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", label), ("b.xhtml", "After")], kind="ncx"), OPTIONS
+    )
+
+    assert chapters(book) == [expected, "After"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["THE FULL PROJECT GUTENBERG™ LICENSE", "Detailed Contents.", "List of Illustrations"],
+)
+def test_import_epub_leaves_out_license_and_listing_pages_from_free_ebook_sites(title):
+    """A license, a detailed table of contents and a list of figures are not narrated."""
+    files = {"a.xhtml": page("<p>Legal words.</p>"), "b.xhtml": page("<p>Story words.</p>")}
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", title), ("b.xhtml", "After")], kind="ncx"), OPTIONS
+    )
+
+    assert chapters(book) == ["After"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Notes on Method",
+        "The Index of Fear",
+        "Contents of the Mind",
+        "Copyright Law",
+        "About the Author",
+    ],
+)
+def test_import_epub_reads_chapters_whose_titles_only_begin_like_front_matter(title):
+    """Only a whole title such as "Notes" is skipped, not a chapter that starts with the word."""
+    files = {"a.xhtml": page("<p>First words.</p>"), "b.xhtml": page("<p>Second words.</p>")}
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", title), ("b.xhtml", "After")], kind="ncx"), OPTIONS
+    )
+
+    assert chapters(book) == [title, "After"]
+
+
+@pytest.mark.parametrize(
+    ("paragraphs", "expected"),
+    [
+        (["It stops at the", "bottom of a page."], ["It stops at the bottom of a page."]),
+        (
+            ["A quote line,", "another line,", "and the last."],
+            ["A quote line, another line, and the last."],
+        ),
+        (["A full sentence.", "then lowercase."], ["A full sentence.", "then lowercase."]),
+        (["No full stop here", "Next Sentence."], ["No full stop here", "Next Sentence."]),
+        (["The list:", "item one;", "item two."], ["The list:", "item one;", "item two."]),
+        (["• one", "•  two"], ["one", "two"]),
+        (["Options • first • second"], ["Options", "first", "second"]),
+        (["It ends -who knew -really"], ["It ends - who knew - really"]),
+        (["a\x8d b\x07"], ["a b"]),
+        (["well-known -ing suffix"], ["well-known - ing suffix"]),
+    ],
+    ids=[
+        "page break",
+        "one line per paragraph",
+        "sentence ended",
+        "next starts with a capital",
+        "after a colon or semicolon",
+        "leading bullets",
+        "bullets inside a paragraph",
+        "dash that lost its space",
+        "control characters",
+        "hyphenated words stay",
+    ],
+)
+def test_tidy_paragraphs_repairs_layout_damage_and_leaves_sentences_alone(paragraphs, expected):
+    """Splits, bullets, glued dashes and control characters are repaired; sentences are not."""
+    assert ti.tidy_paragraphs(paragraphs, ti.Warnings()) == expected
+
+
+def test_tidy_paragraphs_counts_each_kind_of_repair():
+    """The review step shows how many of each repair were made."""
+    warnings = ti.Warnings()
+
+    ti.tidy_paragraphs(["• One -two\x8d", "three.", "four", "five."], warnings)
+
+    assert {w["kind"]: w["count"] for w in warnings.as_list()} == {
+        "bullet removed": 1,
+        "control character removed": 1,
+        "dash spacing restored": 1,
+        "split paragraph rejoined": 2,
+    }
+
+
+def test_import_epub_rejoins_a_sentence_that_a_page_break_split():
+    """A sentence cut across two paragraphs is narrated as one, and the repair is counted."""
+    files = {"a.xhtml": page("<p>It was the best of</p><p>times, it was the worst.</p>")}
+
+    book = ti.import_epub(make_epub(files, [("a.xhtml", "One"), ("a.xhtml#x", "Two")]), OPTIONS)
+
+    assert "It was the best of times, it was the worst." in book.text
+    assert kinds(book)["split paragraph rejoined"] == 1
+
+
+def test_import_epub_skips_a_short_page_that_advertises_other_books_wherever_it_falls():
+    """A promo page after a real chapter is dropped, not read as the end of that chapter."""
+    ad = "<p>COMET by Carl Sagan. Published by Big House. Available in bookstores everywhere.</p>"
+    files = {
+        "a.xhtml": page("<p>Chapter one words.</p>"),
+        "ad.xhtml": page(ad),
+        "b.xhtml": page("<p>Chapter two words.</p>"),
+    }
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", "One"), ("b.xhtml", "Two")], kind="ncx"), OPTIONS
+    )
+
+    assert "bookstores" not in book.text
+    assert book.text == "# One\n\nChapter one words.\n\n# Two\n\nChapter two words.\n"
+    assert kinds(book)["promotional page skipped"] == 1
+
+
+def test_import_epub_reads_a_long_chapter_that_happens_to_mention_bookstores():
+    """Only a short page with an advertising phrase is skipped, so real chapters are safe."""
+    prose = "The shop was available in bookstores across the town. " * 80
+    files = {"a.xhtml": page(f"<p>{prose}</p>"), "b.xhtml": page("<p>Chapter two words.</p>")}
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", "One"), ("b.xhtml", "Two")], kind="ncx"), OPTIONS
+    )
+
+    assert "across the town" in book.text
+    assert "promotional page skipped" not in kinds(book)
+
+
+def part_book(entries: list[tuple[str, str]]) -> ti.Book:
+    """Import a book with one page per (title, html) entry, listed in an NCX."""
+    files = {f"{i}.xhtml": page(html) for i, (_, html) in enumerate(entries)}
+    toc = [(f"{i}.xhtml", title) for i, (title, _) in enumerate(entries)]
+
+    return ti.import_epub(make_epub(files, toc, kind="ncx"), OPTIONS)
+
+
+def test_import_epub_writes_part_entries_as_part_titles_over_their_chapters():
+    """A "Part One" entry becomes an empty # heading and its chapters become ## headings."""
+    book = part_book(
+        [
+            ("BOOK ONE: 1805", "<h1>BOOK ONE: 1805</h1>"),
+            ("Alpha", "<p>A words.</p>"),
+            ("Beta", "<p>B words.</p>"),
+            ("Part Two", "<p>PART TWO</p>"),
+            ("Gamma", "<p>G words.</p>"),
+        ]
+    )
+
+    assert book.text == (
+        "# Book One: 1805\n\n## Alpha\n\nA words.\n\n## Beta\n\nB words.\n\n"
+        "# Part Two\n\n## Gamma\n\nG words.\n"
+    )
+    assert [(c["title"], c.get("part")) for c in book.chapters] == [
+        ("Alpha", "Book One: 1805"),
+        ("Beta", "Book One: 1805"),
+        ("Gamma", "Part Two"),
+    ]
+
+
+def test_import_epub_ends_a_part_at_the_epilogue_or_another_closing_chapter():
+    """An epilogue after the last part is a chapter of its own, not part of that part."""
+    book = part_book(
+        [
+            ("Part One", "<p>Part One</p>"),
+            ("Alpha", "<p>A words.</p>"),
+            ("Epilogue", "<p>E words.</p>"),
+        ]
+    )
+
+    assert [(c["title"], c.get("part")) for c in book.chapters] == [
+        ("Alpha", "Part One"),
+        ("Epilogue", None),
+    ]
+
+
+def test_import_epub_drops_part_page_lines_that_only_repeat_the_part_title():
+    """A part page with its name on two lines gives a part title and no extra chapter."""
+    book = part_book(
+        [
+            ("PART ONE FROM EDEN TO CAJAMARCA", "<p>PART ONE</p><p>FROM EDEN TO CAJAMARCA</p>"),
+            ("Alpha", "<p>A words.</p>"),
+        ]
+    )
+
+    assert book.text == "# Part One From Eden To Cajamarca\n\n## Alpha\n\nA words.\n"
+
+
+def test_import_epub_keeps_text_on_a_part_page_as_a_chapter_of_that_part():
+    """Words on a part page are narrated, as the first chapter of the part."""
+    book = part_book([("Part One", "<p>The war begins.</p>"), ("Alpha", "<p>A words.</p>")])
+
+    assert [(c["title"], c.get("part")) for c in book.chapters] == [
+        ("Part One", "Part One"),
+        ("Alpha", "Part One"),
+    ]
+
+
+@pytest.mark.parametrize("title", ["Book Reviews", "Part Time Work", "Volume of Sound", "Part"])
+def test_import_epub_does_not_read_a_chapter_as_a_part_without_a_number(title):
+    """Only "Part", "Book" or "Volume" followed by a number or numeral opens a part."""
+    book = part_book([(title, "<p>First words.</p>"), ("After", "<p>Second words.</p>")])
+
+    assert [(c["title"], c.get("part")) for c in book.chapters] == [(title, None), ("After", None)]
+
+
+def test_import_epub_reads_each_file_as_a_chapter_when_the_table_of_contents_has_one_entry():
+    """A one-entry table of contents (often just "Start") must not merge the whole book."""
+    files = {
+        "a.xhtml": page("<h1>One</h1><p>First words.</p>"),
+        "b.xhtml": page("<h1>Two</h1><p>Second words.</p>"),
+    }
+
+    book = ti.import_epub(make_epub(files, [("a.xhtml", "Start")], kind="ncx"), OPTIONS)
+
+    assert chapters(book) == ["One", "Two"]
+    assert kinds(book) == {"table of contents has one entry": 1}
+
+
 def test_import_epub_uses_each_file_as_a_chapter_without_a_table_of_contents():
     """With no navigation, the first heading titles each file's chapter, else its number."""
     files = {
@@ -230,11 +496,11 @@ def test_import_epub_uses_each_file_as_a_chapter_without_a_table_of_contents():
 
 def test_import_epub_starts_at_the_top_of_the_file_when_an_anchor_is_missing():
     """An entry whose fragment does not exist starts its chapter at the start of the file."""
-    files = {"a.xhtml": page("<p>First words.</p>")}
+    files = {"a.xhtml": page("<p>First words.</p>"), "b.xhtml": page("<p>Second words.</p>")}
 
-    book = ti.import_epub(make_epub(files, [("a.xhtml#gone", "One")]), OPTIONS)
+    book = ti.import_epub(make_epub(files, [("a.xhtml#gone", "One"), ("b.xhtml", "Two")]), OPTIONS)
 
-    assert book.text == "# One\n\nFirst words.\n"
+    assert book.text == "# One\n\nFirst words.\n\n# Two\n\nSecond words.\n"
 
 
 # ---- EPUB text ----
@@ -317,11 +583,13 @@ def test_import_epub_cannot_start_a_chapter_from_a_body_line_that_looks_like_a_h
 
 def test_import_epub_cleans_a_chapter_title_to_one_line_without_hashes():
     """A table of contents label with a hash or a line break becomes a plain one-line title."""
-    files = {"a.xhtml": page("<p>Words here.</p>")}
+    files = {"a.xhtml": page("<p>Words here.</p>"), "b.xhtml": page("<p>More words.</p>")}
 
-    book = ti.import_epub(make_epub(files, [("a.xhtml", "## Big\n  Idea")]), OPTIONS)
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", "## Big\n  Idea"), ("b.xhtml", "Next")]), OPTIONS
+    )
 
-    assert chapters(book) == ["Big Idea"]
+    assert chapters(book) == ["Big Idea", "Next"]
 
 
 def test_import_epub_removes_citations_from_chapter_text():

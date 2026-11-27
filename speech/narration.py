@@ -23,7 +23,7 @@ import numpy as np
 
 SAMPLE_RATE = 24000
 ID_PATTERN = re.compile(r"[0-9a-f]{32}")
-HEADING = re.compile(r"^#{1,2}[ \t]+(\S.*?)[ \t]*#*[ \t]*$")
+HEADING = re.compile(r"^(#{1,2})[ \t]+(\S.*?)[ \t]*#*[ \t]*$")
 MAX_JOB_CHARS = 2_000_000
 MAX_CHAPTERS = 500
 
@@ -56,11 +56,12 @@ def read_json(path: Path) -> dict[str, Any] | None:
 
 
 class Chapter(NamedTuple):
-    """One chapter of the text: its title, its body, and whether a heading started it."""
+    """One chapter of the text: its title, body, whether a heading started it, and its part."""
 
     title: str
     body: str
     headed: bool
+    part: str = ""
 
 
 def split_chapters(text: str, default_title: str) -> list[Chapter]:
@@ -68,6 +69,10 @@ def split_chapters(text: str, default_title: str) -> list[Chapter]:
 
     Text before the first heading becomes a chapter called ``default_title``. A heading
     with no text after it is dropped, and text with no headings is one chapter.
+
+    A ``#`` heading with no text that is followed directly by a ``##`` heading is a part
+    title instead: the chapters after it belong to that part until the next part title or a
+    ``#`` heading that has text of its own.
 
     Parameters
     ----------
@@ -79,23 +84,76 @@ def split_chapters(text: str, default_title: str) -> list[Chapter]:
     Returns
     -------
     list of Chapter
-        Each chapter in order; ``headed`` is False for the text before the first heading.
+        Each chapter in order; ``headed`` is False for the text before the first heading,
+        and ``part`` is the title of the part it belongs to, or empty.
 
     Examples
     --------
     >>> chapters = split_chapters("Intro words.\n# One\nFirst.\n## Two\nSecond.", "Opening")
     >>> [(chapter.title, chapter.headed) for chapter in chapters]
     [('Opening', False), ('One', True), ('Two', True)]
+    >>> chapters = split_chapters("# Part A\n## One\nFirst.\n## Two\nSecond.", "Opening")
+    >>> [(chapter.title, chapter.part) for chapter in chapters]
+    [('One', 'Part A'), ('Two', 'Part A')]
     """
-    found: list[tuple[str, bool, list[str]]] = [(default_title, False, [])]
+    found: list[tuple[int, str, list[str]]] = [(0, default_title, [])]
     for line in text.splitlines():
         match = HEADING.match(line)
         if match:
-            found.append((match.group(1), True, []))
+            found.append((len(match.group(1)), match.group(2), []))
         else:
             found[-1][2].append(line)
-    chapters = [Chapter(title, "\n".join(lines).strip(), headed) for title, headed, lines in found]
-    return [chapter for chapter in chapters if chapter.body]
+
+    # Read an empty ``#`` heading before a ``##`` heading as a part title, the rest as chapters
+    chapters: list[Chapter] = []
+    part = ""
+    for index, (level, title, lines) in enumerate(found):
+        body = "\n".join(lines).strip()
+        before_chapter = index + 1 < len(found) and found[index + 1][0] == 2
+        if level == 1 and not body and before_chapter:
+            part = title
+        elif body:
+            part = "" if level < 2 else part
+            chapters.append(Chapter(title, body, level > 0, part))
+    return chapters
+
+
+def shorten_title(title: str, limit: int = 60) -> str:
+    """Return a title of at most ``limit`` characters, cut at a subtitle colon or between words.
+
+    A cut at ``limit`` characters can stop in the middle of a word, which narration then
+    reads aloud. A title that fits is returned as written, with its spaces tidied.
+
+    Examples
+    --------
+    >>> shorten_title("Chapter 1 Up to the Starting Line: What happened on all the continents?")
+    'Chapter 1 Up to the Starting Line'
+    >>> shorten_title("An unusually long title with no subtitle that runs on and on and on and on")
+    'An unusually long title with no subtitle that runs on and on'
+    >>> shorten_title("Short:  fits")
+    'Short: fits'
+    """
+    title = re.sub(r"\s+", " ", title).strip()
+    if len(title) <= limit:
+        return title
+    colon = title.rfind(":", 8, limit)
+    space = title.rfind(" ", 0, limit + 1)
+    cut = colon if colon > 0 else space if space > 0 else limit
+    return title[:cut].rstrip(" ,;:-")
+
+
+def chapter_label(chapter: dict[str, Any]) -> str:
+    """Return a chapter's title with its part in front, for output titles and file names.
+
+    Examples
+    --------
+    >>> chapter_label({"title": "Chapter I", "part": "Book One: 1805"})
+    'Book One: 1805 - Chapter I'
+    >>> chapter_label({"title": "Chapter I"})
+    'Chapter I'
+    """
+    part = chapter.get("part", "")
+    return f"{part} - {chapter['title']}" if part else chapter["title"]
 
 
 def _longest_quiet_seconds(samples: np.ndarray) -> float:
@@ -180,6 +238,7 @@ def new_job(
     voice: dict[str, Any] | None,
     settings: dict[str, Any],
     speak_titles: bool,
+    parts: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build a job record for chapters that are already split into chunks.
 
@@ -195,8 +254,11 @@ def new_job(
         ``instruction``, ``cfg_scale`` and ``seed``.
     speak_titles : bool
         Whether each chapter's chunks begin with its title.
+    parts : list of str, optional
+        The part each chapter belongs to, or an empty string; none by default.
     """
     now = time.time()
+    chapter_parts = parts or [""] * len(chapters)
     return {
         "id": secrets.token_hex(16),
         "title": title,
@@ -218,6 +280,7 @@ def new_job(
         "chapters": [
             {
                 "title": chapter_title,
+                "part": part,
                 "state": "pending",
                 "chars": sum(len(text) for text, _ in chunks),
                 "chunks_total": len(chunks),
@@ -228,7 +291,7 @@ def new_job(
                 "warnings": [],
                 "retries": [],
             }
-            for chapter_title, chunks in chapters
+            for (chapter_title, chunks), part in zip(chapters, chapter_parts, strict=True)
         ],
     }
 

@@ -45,10 +45,12 @@ from narration import (
     MAX_JOB_CHARS,
     SAMPLE_RATE,
     JobStore,
+    chapter_label,
     check_chunk,
     length_error,
     new_job,
     read_json,
+    shorten_title,
     split_chapters,
     write_json,
 )
@@ -999,7 +1001,9 @@ class Supervisor:
                 path = await self._ensure_audio(chapter["output_id"], meta, fmt)
             except (ValueError, OSError, FFmpegError) as exc:
                 return _error(500, f"encoding failed: {exc}")
-            members.append((path, zip_member_name(number, width, chapter["title"], extension)))
+            members.append(
+                (path, zip_member_name(number, width, chapter_label(chapter), extension))
+            )
         if not members:
             return _error(409, "no chapter of this job is finished yet")
 
@@ -1305,13 +1309,23 @@ class Supervisor:
             return _error(400, f"the text must have 1 to {MAX_CHAPTERS} chapters with text")
         title = title or re.sub(r"\s+", " ", chapters[0].title)[:80]
         plan: list[list[tuple[str, float]]] = []
+        previous_part = ""
         for chapter in chapters:
             chunks = plan_chunks(chapter.body)
+
+            # Read the part title before the first chapter of a part, then the chapter's title
+            lead: list[tuple[str, float]] = []
+            if speak_titles and chapter.part and chapter.part != previous_part:
+                lead.append((shorten_title(chapter.part), PARAGRAPH_PAUSE))
             if speak_titles and chapter.headed:
-                chunks.insert(0, (re.sub(r"\s+", " ", chapter.title)[:60], PARAGRAPH_PAUSE))
-            plan.append(chunks)
-        titles = [re.sub(r"\s+", " ", chapter.title)[:60] for chapter in chapters]
-        job = new_job(title, list(zip(titles, plan, strict=True)), voice, settings, speak_titles)
+                lead.append((shorten_title(chapter.title), PARAGRAPH_PAUSE))
+            previous_part = chapter.part
+            plan.append(lead + chunks)
+        titles = [shorten_title(chapter.title) for chapter in chapters]
+        parts = [shorten_title(chapter.part) for chapter in chapters]
+        job = new_job(
+            title, list(zip(titles, plan, strict=True)), voice, settings, speak_titles, parts
+        )
         self.jobs.create(job, plan)
         return web.json_response(job, status=201)
 
@@ -1470,7 +1484,7 @@ class Supervisor:
         duration = written / 2 / SAMPLE_RATE
         title = job["title"]
         if len(job["chapters"]) > 1:
-            title = f"{job['title']} - {number + 1:02d} {chapter['title']}"
+            title = f"{job['title']} - {number + 1:02d} {chapter_label(chapter)}"
         write_json(
             self.library.outputs_dir / f"{output_id}.json",
             {
