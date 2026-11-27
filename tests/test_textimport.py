@@ -301,6 +301,65 @@ def test_import_epub_reads_chapters_whose_titles_only_begin_like_front_matter(ti
     assert chapters(book) == [title, "After"]
 
 
+@pytest.mark.parametrize(
+    ("paragraphs", "expected"),
+    [
+        (["It stops at the", "bottom of a page."], ["It stops at the bottom of a page."]),
+        (
+            ["A quote line,", "another line,", "and the last."],
+            ["A quote line, another line, and the last."],
+        ),
+        (["A full sentence.", "then lowercase."], ["A full sentence.", "then lowercase."]),
+        (["No full stop here", "Next Sentence."], ["No full stop here", "Next Sentence."]),
+        (["The list:", "item one;", "item two."], ["The list:", "item one;", "item two."]),
+        (["• one", "•  two"], ["one", "two"]),
+        (["Options • first • second"], ["Options", "first", "second"]),
+        (["It ends -who knew -really"], ["It ends - who knew - really"]),
+        (["a\x8d b\x07"], ["a b"]),
+        (["well-known -ing suffix"], ["well-known - ing suffix"]),
+    ],
+    ids=[
+        "page break",
+        "one line per paragraph",
+        "sentence ended",
+        "next starts with a capital",
+        "after a colon or semicolon",
+        "leading bullets",
+        "bullets inside a paragraph",
+        "dash that lost its space",
+        "control characters",
+        "hyphenated words stay",
+    ],
+)
+def test_tidy_paragraphs_repairs_layout_damage_and_leaves_sentences_alone(paragraphs, expected):
+    """Splits, bullets, glued dashes and control characters are repaired; sentences are not."""
+    assert ti.tidy_paragraphs(paragraphs, ti.Warnings()) == expected
+
+
+def test_tidy_paragraphs_counts_each_kind_of_repair():
+    """The review step shows how many of each repair were made."""
+    warnings = ti.Warnings()
+
+    ti.tidy_paragraphs(["• One -two\x8d", "three.", "four", "five."], warnings)
+
+    assert {w["kind"]: w["count"] for w in warnings.as_list()} == {
+        "bullet removed": 1,
+        "control character removed": 1,
+        "dash spacing restored": 1,
+        "split paragraph rejoined": 2,
+    }
+
+
+def test_import_epub_rejoins_a_sentence_that_a_page_break_split():
+    """A sentence cut across two paragraphs is narrated as one, and the repair is counted."""
+    files = {"a.xhtml": page("<p>It was the best of</p><p>times, it was the worst.</p>")}
+
+    book = ti.import_epub(make_epub(files, [("a.xhtml", "One"), ("a.xhtml#x", "Two")]), OPTIONS)
+
+    assert "It was the best of times, it was the worst." in book.text
+    assert kinds(book)["split paragraph rejoined"] == 1
+
+
 def part_book(entries: list[tuple[str, str]]) -> ti.Book:
     """Import a book with one page per (title, html) entry, listed in an NCX."""
     files = {f"{i}.xhtml": page(html) for i, (_, html) in enumerate(entries)}

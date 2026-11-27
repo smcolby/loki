@@ -9,7 +9,9 @@ Plain text with ``#`` headings is imported as written; without any, lines such a
 An EPUB is read with the standard library only: chapters are cut at the anchors of its table
 of contents, and footnote markers, tables, figures, equations, non-body sections and chapters
 titled as front or back matter (Cover, Copyright, Contents, Praise, Index) are left out. Every
-removal is reported as a warning with a count, so the review step shows what changed.
+removal is reported as a warning with a count, so the review step shows what changed. Layout
+damage from conversion is repaired the same way: stray control characters, bullets, dashes
+that lost their space, and sentences split across paragraphs by page breaks.
 """
 
 import io
@@ -46,6 +48,9 @@ ROMAN_LINE = re.compile(r"^[IVXLCDM]{1,8}\.?$")
 HYPHEN_BREAK = re.compile(r"(\w)-\n(?=[a-z])")
 NOTE_MARKER = re.compile(r"^[\[(]?(?:\d{1,3}|[*\u2020\u2021\u00a7]+)[\])]?$")
 ENDS_A_SENTENCE = re.compile(r"[.!?:;\"'”’)]$")
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+GLUED_DASH = re.compile(r"(?<=\s)-(?=[A-Za-z])")
+STOPS_A_PARAGRAPH = re.compile(r"[.!?:;\"'”’)\]…]$")
 
 # Section types (epub:type or ARIA role) that are not body text
 SKIP_TYPES = frozenset(
@@ -190,6 +195,61 @@ def clean_line(line: str, options: Options, warnings: Warnings) -> str:
             line, count = pattern.subn("", line)
             warnings.add(kind, match.group(0), count)
     return re.sub(r"[ \t]{2,}", " ", re.sub(r"\s+([,.;:!?])", r"\1", line)).strip()
+
+
+def tidy_paragraphs(paragraphs: list[str], warnings: Warnings) -> list[str]:
+    """Repair layout damage that book conversions leave in the paragraphs of one chapter.
+
+    Control characters are removed, a leading or inline bullet is dropped (inline bullets
+    split the paragraph into items), a dash that lost its space (``-who``) gets it back, and
+    a paragraph that stops without closing punctuation is joined to the next one when that
+    starts in lowercase, as page breaks and one-line-per-paragraph quotes split sentences.
+
+    Parameters
+    ----------
+    paragraphs : list of str
+        The chapter's paragraphs, in order.
+    warnings : Warnings
+        Receives a count and a sample for each kind of repair.
+
+    Returns
+    -------
+    list of str
+        The repaired paragraphs.
+
+    Examples
+    --------
+    >>> tidy_paragraphs(["It ends at the", "bottom -and goes on."], Warnings())
+    ['It ends at the bottom - and goes on.']
+    >>> tidy_paragraphs(["• one", "• two"], Warnings())
+    ['one', 'two']
+    """
+    items: list[tuple[str, bool]] = []
+    for text in paragraphs:
+        text, count = CONTROL_CHARS.subn("", text)
+        if count:
+            warnings.add("control character removed", "", count)
+        text = re.sub(r"[ \t]{2,}", " ", text).strip()
+        for number, item in enumerate(re.split(r"\s*•\s*", text)):
+            item, count = GLUED_DASH.subn("- ", item.strip())
+            if count:
+                warnings.add("dash spacing restored", item, count)
+            if item:
+                items.append((item, number > 0 or text.startswith("•")))
+        if text.startswith("•") or "•" in text:
+            warnings.add("bullet removed", text, text.count("•"))
+
+    # Join a paragraph that stops mid-sentence to the lowercase paragraph that continues it,
+    # but never a list item, which often starts in lowercase and ends without a full stop
+    joined: list[str] = []
+    for item, is_list_item in items:
+        stops = bool(joined) and STOPS_A_PARAGRAPH.search(joined[-1])
+        if joined and not stops and not is_list_item and item[:1].islower():
+            warnings.add("split paragraph rejoined", f"{joined[-1][-30:]} | {item[:30]}")
+            joined[-1] += " " + item
+        else:
+            joined.append(item)
+    return joined
 
 
 def _title_case(text: str) -> str:
@@ -684,6 +744,7 @@ def import_epub(raw: bytes, options: Options) -> Book:
             block = re.sub(r"^#{1,2}[ \t]+", "", clean_line(block, options, warnings))
             if block and not PAGE_NUMBER.match(block):
                 paragraphs.append(block)
+        paragraphs = tidy_paragraphs(paragraphs, warnings)
 
         # Write a part title as an empty ``#`` heading, without the lines that only repeat it
         if PART_TITLE.fullmatch(title):
