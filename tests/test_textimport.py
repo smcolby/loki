@@ -146,6 +146,20 @@ def test_import_epub_makes_a_chapter_for_each_table_of_contents_entry(kind):
     assert [c["chars"] for c in book.chapters] == [12, 13]
 
 
+def test_import_epub_titles_chapters_from_an_ncx_when_the_pages_have_no_headings():
+    """An EPUB 2 table of contents supplies the titles when no heading could."""
+    files = {
+        "a.xhtml": page("<p>First words.</p>"),
+        "b.xhtml": page("<p>Second words.</p>"),
+    }
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", "Alpha"), ("b.xhtml", "Beta")], kind="ncx"), OPTIONS
+    )
+
+    assert chapters(book) == ["Alpha", "Beta"]
+
+
 def test_import_epub_cuts_chapters_at_anchors_inside_one_file():
     """Several chapters in one file start at their fragment ids."""
     body = (

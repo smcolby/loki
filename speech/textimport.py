@@ -404,7 +404,7 @@ def _read_package(archive: _Archive) -> _Package:
     elif ncx:
         root = _xml(archive.read(ncx), "table of contents")
         entries = []
-        for point in root.iter("{*}navPoint"):
+        for point in root.iterfind(".//{*}navPoint"):
             label = re.sub(r"\s+", " ", point.findtext("{*}navLabel/{*}text") or "").strip()
             content = point.find("{*}content")
             if label and content is not None:
