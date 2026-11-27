@@ -36,7 +36,7 @@ AUTHOR_YEAR_CITATION = re.compile(
 )
 LINK = re.compile(r"(?:https?://|www\.|doi:)[^\s<>]+?(?=[.,;:!?)\]]*(?:\s|$))", re.IGNORECASE)
 PAGE_NUMBER = re.compile(r"^\W*(?:page\s+)?\d{1,4}(?:\s+of\s+\d{1,4})?\W*$", re.IGNORECASE)
-ROMAN = re.compile(r"[ivxlcdm]+", re.IGNORECASE)
+ROMAN = re.compile(r"(?=[MDCLXVI])M{0,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})")
 CHAPTER_LINE = re.compile(
     r"^(?:chapter|part|book|section)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven"
     r"|eight|nine|ten|eleven|twelve)\b[.:]?(?:\s+\S.{0,60})?$",
@@ -558,8 +558,13 @@ class _Body(HTMLParser):
 
 
 def _clean_title(label: str) -> str:
-    """Return a chapter title on one line, without ``#`` and at most ``MAX_TITLE_CHARS`` long."""
-    return re.sub(r"\s+", " ", label.replace("#", " ")).strip()[:MAX_TITLE_CHARS]
+    """Return a chapter title on one line, in plain capitals, without ``#`` or a note asterisk.
+
+    The title is at most ``MAX_TITLE_CHARS`` long. A title in all capitals is changed to
+    capitals on each word, so that narration does not spell the words out.
+    """
+    title = re.sub(r"\s+", " ", label.replace("#", " ")).strip()[:MAX_TITLE_CHARS]
+    return _title_case(re.sub(r"\*+$", "", title).strip())
 
 
 def _same_words(a: str, b: str) -> bool:

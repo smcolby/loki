@@ -245,6 +245,27 @@ def test_import_epub_leaves_out_front_and_back_matter_named_in_the_table_of_cont
 
 
 @pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("CHAPTER XII. THE END", "Chapter XII. The End"),
+        ("CIVIL RIGHTS", "Civil Rights"),
+        ("Already Mixed Case", "Already Mixed Case"),
+        ("House on Fire*", "House on Fire"),
+    ],
+    ids=["roman numeral stays", "word spelled with numeral letters", "mixed case", "note asterisk"],
+)
+def test_import_epub_title_cases_all_capital_titles_and_drops_a_note_asterisk(label, expected):
+    """Capitals on every word, numerals intact, and no footnote star in the title."""
+    files = {"a.xhtml": page("<p>First words.</p>"), "b.xhtml": page("<p>Second words.</p>")}
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", label), ("b.xhtml", "After")], kind="ncx"), OPTIONS
+    )
+
+    assert chapters(book) == [expected, "After"]
+
+
+@pytest.mark.parametrize(
     "title",
     ["THE FULL PROJECT GUTENBERG™ LICENSE", "Detailed Contents.", "List of Illustrations"],
 )
