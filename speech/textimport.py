@@ -587,13 +587,15 @@ def import_epub(raw: bytes, options: Options) -> Book:
     warnings = Warnings()
     if not package.spine:
         raise ImportFailureError("the EPUB has no readable content files")
+
+    # Ignore a table of contents with fewer than two entries, as it cannot divide a book
+    fallback = len(package.toc) < 2
     wanted: dict[str, dict[str | None, str]] = {}
-    for path, fragment, label in package.toc:
+    for path, fragment, label in [] if fallback else package.toc:
         wanted.setdefault(path, {}).setdefault(fragment, label)
 
     # Parse each content file in reading order into tokens: a chapter start or a paragraph
     stream: list[tuple[str, str]] = []
-    fallback = not package.toc
     for number, path in enumerate(package.spine, start=1):
         data = archive.read(path)
         if data is None:
@@ -620,7 +622,8 @@ def import_epub(raw: bytes, options: Options) -> Book:
         for kind, value in parser.tokens:
             stream.append(("start", labels[value]) if kind == "mark" else (kind, value))
     if fallback:
-        warnings.add("no table of contents", "one chapter per file")
+        kind = "table of contents has one entry" if package.toc else "no table of contents"
+        warnings.add(kind, "one chapter per file")
 
     # Group the paragraphs under their chapter starts, dropping text that comes before the first
     chapters: list[tuple[str, list[str]]] = []

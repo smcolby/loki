@@ -193,9 +193,10 @@ def test_import_epub_skips_text_before_the_first_entry_and_says_so():
     files = {
         "front.xhtml": page("<p>For my mother.</p>"),
         "a.xhtml": page("<h1>One</h1><p>First words.</p>"),
+        "b.xhtml": page("<h1>Two</h1><p>Second words.</p>"),
     }
 
-    book = ti.import_epub(make_epub(files, [("a.xhtml", "One")]), OPTIONS)
+    book = ti.import_epub(make_epub(files, [("a.xhtml", "One"), ("b.xhtml", "Two")]), OPTIONS)
 
     assert "mother" not in book.text
     assert kinds(book)["text before the first chapter skipped"] == len("For my mother.")
@@ -229,6 +230,19 @@ def test_import_epub_leaves_out_non_linear_files_and_non_body_sections():
     assert kinds(book)["section skipped"] == 2
 
 
+def test_import_epub_reads_each_file_as_a_chapter_when_the_table_of_contents_has_one_entry():
+    """A one-entry table of contents (often just "Start") must not merge the whole book."""
+    files = {
+        "a.xhtml": page("<h1>One</h1><p>First words.</p>"),
+        "b.xhtml": page("<h1>Two</h1><p>Second words.</p>"),
+    }
+
+    book = ti.import_epub(make_epub(files, [("a.xhtml", "Start")], kind="ncx"), OPTIONS)
+
+    assert chapters(book) == ["One", "Two"]
+    assert kinds(book) == {"table of contents has one entry": 1}
+
+
 def test_import_epub_uses_each_file_as_a_chapter_without_a_table_of_contents():
     """With no navigation, the first heading titles each file's chapter, else its number."""
     files = {
@@ -244,11 +258,11 @@ def test_import_epub_uses_each_file_as_a_chapter_without_a_table_of_contents():
 
 def test_import_epub_starts_at_the_top_of_the_file_when_an_anchor_is_missing():
     """An entry whose fragment does not exist starts its chapter at the start of the file."""
-    files = {"a.xhtml": page("<p>First words.</p>")}
+    files = {"a.xhtml": page("<p>First words.</p>"), "b.xhtml": page("<p>Second words.</p>")}
 
-    book = ti.import_epub(make_epub(files, [("a.xhtml#gone", "One")]), OPTIONS)
+    book = ti.import_epub(make_epub(files, [("a.xhtml#gone", "One"), ("b.xhtml", "Two")]), OPTIONS)
 
-    assert book.text == "# One\n\nFirst words.\n"
+    assert book.text == "# One\n\nFirst words.\n\n# Two\n\nSecond words.\n"
 
 
 # ---- EPUB text ----
@@ -331,11 +345,13 @@ def test_import_epub_cannot_start_a_chapter_from_a_body_line_that_looks_like_a_h
 
 def test_import_epub_cleans_a_chapter_title_to_one_line_without_hashes():
     """A table of contents label with a hash or a line break becomes a plain one-line title."""
-    files = {"a.xhtml": page("<p>Words here.</p>")}
+    files = {"a.xhtml": page("<p>Words here.</p>"), "b.xhtml": page("<p>More words.</p>")}
 
-    book = ti.import_epub(make_epub(files, [("a.xhtml", "## Big\n  Idea")]), OPTIONS)
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", "## Big\n  Idea"), ("b.xhtml", "Next")]), OPTIONS
+    )
 
-    assert chapters(book) == ["Big Idea"]
+    assert chapters(book) == ["Big Idea", "Next"]
 
 
 def test_import_epub_removes_citations_from_chapter_text():

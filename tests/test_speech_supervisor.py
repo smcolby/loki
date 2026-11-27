@@ -270,16 +270,19 @@ async def import_upload(client, data: bytes, filename: str, **fields: str):
 
 async def test_import_turns_an_epub_into_chapter_text_with_warnings(client):
     """The response has the book title, chapter-format text, chapter sizes, and what was removed."""
-    files = {"a.xhtml": page("<h1>One</h1><p>It works [3] here.</p>")}
-    epub = make_epub(files, [("a.xhtml", "One")], title="My Book")
+    files = {
+        "a.xhtml": page("<h1>One</h1><p>It works [3] here.</p>"),
+        "b.xhtml": page("<h1>Two</h1><p>More words.</p>"),
+    }
+    epub = make_epub(files, [("a.xhtml", "One"), ("b.xhtml", "Two")], title="My Book")
 
     response = await import_upload(client, epub, "book.epub")
 
     assert response.status == 200
     body = await response.json()
     assert body["title"] == "My Book"
-    assert body["text"] == "# One\n\nIt works here.\n"
-    assert body["chapters"] == [{"title": "One", "chars": 14}]
+    assert body["text"] == "# One\n\nIt works here.\n\n# Two\n\nMore words.\n"
+    assert body["chapters"] == [{"title": "One", "chars": 14}, {"title": "Two", "chars": 11}]
     assert body["warnings"] == [{"kind": "numeric citation", "count": 1, "sample": "[3]"}]
 
 
