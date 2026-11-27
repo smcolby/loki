@@ -70,6 +70,15 @@ SKIP_TYPES = frozenset(
 )
 NOTE_TYPES = frozenset({"footnote", "endnote", "rearnote", "note"})
 
+# Phrases that mark a short page as a publisher's advertisement, not part of the book
+MAX_PROMO_CHARS = 3000
+PROMO_TEXT = re.compile(
+    r"available (?:in|at) (?:your local )?(?:book ?stores|booksellers)"
+    r"|available wherever books are sold|available as an e-?book|discover great authors"
+    r"|sign up (?:for|to) (?:our |the )?(?:newsletter|e-?mail)",
+    re.IGNORECASE,
+)
+
 # Chapter titles that open a part of a book ("Part One", "BOOK ONE: 1805", "Volume II")
 PART_TITLE = re.compile(
     r"(?i:part|book|volume)\s+(?:\d+|[IVXLCDM]+|(?i:one|two|three|four|five|six|seven|eight"
@@ -699,6 +708,12 @@ def import_epub(raw: bytes, options: Options) -> Book:
         parser.close()
         if parser.types & SKIP_TYPES:
             warnings.add("section skipped", sorted(parser.types & SKIP_TYPES)[0])
+            continue
+
+        # Skip a short page that advertises other books, wherever it falls in the book
+        blocks = [value for kind, value in parser.tokens if kind == "block"]
+        if sum(map(len, blocks)) < MAX_PROMO_CHARS and any(PROMO_TEXT.search(b) for b in blocks):
+            warnings.add("promotional page skipped", " ".join(blocks))
             continue
         found = {value for kind, value in parser.tokens if kind == "mark"}
 

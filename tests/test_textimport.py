@@ -360,6 +360,37 @@ def test_import_epub_rejoins_a_sentence_that_a_page_break_split():
     assert kinds(book)["split paragraph rejoined"] == 1
 
 
+def test_import_epub_skips_a_short_page_that_advertises_other_books_wherever_it_falls():
+    """A promo page after a real chapter is dropped, not read as the end of that chapter."""
+    ad = "<p>COMET by Carl Sagan. Published by Big House. Available in bookstores everywhere.</p>"
+    files = {
+        "a.xhtml": page("<p>Chapter one words.</p>"),
+        "ad.xhtml": page(ad),
+        "b.xhtml": page("<p>Chapter two words.</p>"),
+    }
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", "One"), ("b.xhtml", "Two")], kind="ncx"), OPTIONS
+    )
+
+    assert "bookstores" not in book.text
+    assert book.text == "# One\n\nChapter one words.\n\n# Two\n\nChapter two words.\n"
+    assert kinds(book)["promotional page skipped"] == 1
+
+
+def test_import_epub_reads_a_long_chapter_that_happens_to_mention_bookstores():
+    """Only a short page with an advertising phrase is skipped, so real chapters are safe."""
+    prose = "The shop was available in bookstores across the town. " * 80
+    files = {"a.xhtml": page(f"<p>{prose}</p>"), "b.xhtml": page("<p>Chapter two words.</p>")}
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", "One"), ("b.xhtml", "Two")], kind="ncx"), OPTIONS
+    )
+
+    assert "across the town" in book.text
+    assert "promotional page skipped" not in kinds(book)
+
+
 def part_book(entries: list[tuple[str, str]]) -> ti.Book:
     """Import a book with one page per (title, html) entry, listed in an NCX."""
     files = {f"{i}.xhtml": page(html) for i, (_, html) in enumerate(entries)}
