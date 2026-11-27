@@ -7,9 +7,9 @@ a job is created, so a wrong chapter split or a leftover page header can be fixe
 Plain text with ``#`` headings is imported as written; without any, lines such as
 ``Chapter 12`` become headings.
 An EPUB is read with the standard library only: chapters are cut at the anchors of its table
-of contents, and footnote markers, tables, figures, equations and non-body sections are left
-out. Every removal is reported as a warning with a count, so the review step shows what
-changed.
+of contents, and footnote markers, tables, figures, equations, non-body sections and chapters
+titled as front or back matter (Cover, Copyright, Contents, Praise, Index) are left out. Every
+removal is reported as a warning with a count, so the review step shows what changed.
 """
 
 import io
@@ -64,6 +64,15 @@ SKIP_TYPES = frozenset(
     }
 )
 NOTE_TYPES = frozenset({"footnote", "endnote", "rearnote", "note"})
+
+# Chapter titles that mark front and back matter, which a listener does not need read aloud
+SKIP_TITLE = re.compile(
+    r"cover|title page|half[- ]?title|copyright(?: page| notice)?|contents|table of contents"
+    r"|(?:more )?praise(?: for .+)?|(?:other|more) books(?: by .+)?|books by .+|also by .+"
+    r"|credits|permissions|about the publisher|index|bibliography|further readings?"
+    r"|for further reading|references|notes|endnotes|colophon",
+    re.IGNORECASE,
+)
 SKIP_TAGS = frozenset({"script", "style", "head", "title", "rt", "rp", "table", "nav", "svg"})
 VOID_TAGS = frozenset(
     {"br", "img", "hr", "meta", "link", "input", "col", "wbr", "area", "base", "source", "track"}
@@ -563,7 +572,7 @@ def import_epub(raw: bytes, options: Options) -> Book:
     A chapter starts at each table of contents entry, at its anchor inside a file or at the
     start of the file, so several chapters in one file and one chapter over several files
     work. Text before the first entry (cover, title page, copyright) is left out.
-    Without a table of contents, each file is one chapter.
+    Without a table of contents, or with a single entry, each file is one chapter.
 
     Parameters
     ----------
@@ -641,6 +650,9 @@ def import_epub(raw: bytes, options: Options) -> Book:
     # Clean the paragraphs of each chapter, and drop a first line that repeats the title
     sections = []
     for title, blocks in chapters:
+        if SKIP_TITLE.fullmatch(title.strip(" .:")):
+            warnings.add("front or back matter skipped", title)
+            continue
         paragraphs: list[str] = []
         for number, block in enumerate(blocks):
             if number == 0 and _same_words(block, title):

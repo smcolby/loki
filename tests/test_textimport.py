@@ -230,6 +230,41 @@ def test_import_epub_leaves_out_non_linear_files_and_non_body_sections():
     assert kinds(book)["section skipped"] == 2
 
 
+def test_import_epub_leaves_out_front_and_back_matter_named_in_the_table_of_contents():
+    """Cover, copyright, praise and index entries are not chapters to narrate."""
+    names = ["Cover", "Copyright", "One", "Two", "More praise for A Book", "Index"]
+    files = {f"{i}.xhtml": page(f"<p>Words {i}.</p>") for i in range(len(names))}
+
+    book = ti.import_epub(
+        make_epub(files, [(f"{i}.xhtml", name) for i, name in enumerate(names)], kind="ncx"),
+        OPTIONS,
+    )
+
+    assert chapters(book) == ["One", "Two"]
+    assert kinds(book) == {"front or back matter skipped": 4}
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Notes on Method",
+        "The Index of Fear",
+        "Contents of the Mind",
+        "Copyright Law",
+        "About the Author",
+    ],
+)
+def test_import_epub_reads_chapters_whose_titles_only_begin_like_front_matter(title):
+    """Only a whole title such as "Notes" is skipped, not a chapter that starts with the word."""
+    files = {"a.xhtml": page("<p>First words.</p>"), "b.xhtml": page("<p>Second words.</p>")}
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", title), ("b.xhtml", "After")], kind="ncx"), OPTIONS
+    )
+
+    assert chapters(book) == [title, "After"]
+
+
 def test_import_epub_reads_each_file_as_a_chapter_when_the_table_of_contents_has_one_entry():
     """A one-entry table of contents (often just "Start") must not merge the whole book."""
     files = {
