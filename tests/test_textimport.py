@@ -443,19 +443,30 @@ def test_import_epub_writes_part_entries_as_part_titles_over_their_chapters():
     ]
 
 
-def test_import_epub_ends_a_part_at_the_epilogue_or_another_closing_chapter():
-    """An epilogue after the last part is a chapter of its own, not part of that part."""
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Epilogue",
+        "Epilogue: A Note on the Production of This Book",
+        "Afterword to the Second Edition",
+        "Appendix 1: The Square Root of Two",
+        "Acknowledgments",
+        "Glossary of Terms",
+    ],
+)
+def test_import_epub_ends_a_part_at_the_epilogue_or_another_closing_chapter(title):
+    """A closing chapter after the last part is a chapter of its own, even with a subtitle."""
     book = part_book(
         [
             ("Part One", "<p>Part One</p>"),
             ("Alpha", "<p>A words.</p>"),
-            ("Epilogue", "<p>E words.</p>"),
+            (title, "<p>E words.</p>"),
         ]
     )
 
     assert [(c["title"], c.get("part")) for c in book.chapters] == [
         ("Alpha", "Part One"),
-        ("Epilogue", None),
+        (title, None),
     ]
 
 
