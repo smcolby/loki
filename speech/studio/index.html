@@ -51,6 +51,9 @@
   .item:first-child { border-top: 0; }
   .item .meta { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
   .item audio { width: 100%; }
+  .book { border-top: 1px solid var(--line); padding: 10px 0; }
+  .book > summary { cursor: pointer; }
+  .book > .item { margin-left: 18px; }
   .error { color: var(--bad); }
   .warn { color: var(--warn); }
   a { color: var(--accent); }
@@ -289,6 +292,47 @@ function importSummary(result) {
   }
   return lines;
 }
+
+// Group saved audio for the Library: the chapters of one multi-chapter job form a book, in chapter order;
+// every other output is its own entry. Entries are ordered by their newest output.
+function groupOutputs(outputs) {
+  const books = new Map();
+  const groups = [];
+  for (const out of outputs) {
+    if (!out.job_id || !(out.tracks > 1)) {
+      groups.push({ album: "", items: [out], newest: out.created });
+      continue;
+    }
+    if (!books.has(out.job_id)) {
+      books.set(out.job_id, { album: out.album || out.title, items: [], newest: 0 });
+      groups.push(books.get(out.job_id));
+    }
+    const book = books.get(out.job_id);
+    book.items.push(out);
+    book.newest = Math.max(book.newest, out.created);
+  }
+  for (const book of books.values()) book.items.sort((a, b) => a.chapter - b.chapter);
+  return groups.sort((a, b) => b.newest - a.newest);
+}
+
+// Whether a chapter title starts with its own number, so no generated index goes in front of it.
+// Mirrors numbered_title in narration.py.
+function numberedTitle(title) {
+  const text = title.trim();
+  return /^(chapter|part|book|section)\b/i.test(text) || /^\d+(?=[.:)\s]|$)/.test(text) || /^[IVXLCDM]+(?=[.:)])/.test(text);
+}
+
+// Split a job's chapters into runs of consecutive chapters with the same part; each keeps its job-wide number.
+function groupByPart(chapters) {
+  const groups = [];
+  chapters.forEach((chapter, index) => {
+    const last = groups[groups.length - 1];
+    const item = { ...chapter, number: index + 1 };
+    if (last && last.part === chapter.part) last.items.push(item);
+    else groups.push({ part: chapter.part, items: [item] });
+  });
+  return groups;
+}
 // </logic>
 
 const $ = (id) => document.getElementById(id);
@@ -422,23 +466,38 @@ $("vAdd").addEventListener("click", async () => {
 });
 
 // ---- library ----
+function outputItem(out) {
+  const link = (format, label) => el("a", { href: api(`outputs/${out.id}/audio?format=${format}`), download: "" }, label);
+  return el("div", { class: "item" },
+    el("div", { class: "meta" }, el("strong", {}, out.title),
+       el("span", { class: "muted" }, `${formatSeconds(out.duration_s)}, ${new Date(out.created * 1000).toLocaleString()}`
+         + (out.voice_label ? `, voice ${out.voice_label}` : "") + (out.rtf ? `, made at ${(1 / out.rtf).toFixed(2)}x real time` : ""))),
+    ...(out.warnings.length ? [el("div", { class: "warn" }, out.warnings.join("; "))] : []),
+    el("audio", { controls: "", preload: "none", src: api(`outputs/${out.id}/audio?format=wav`) }),
+    el("div", { class: "actions" }, link("wav", "WAV"), link("m4a", "M4A (AAC 128 kbps, leveled)"), link("mp3", "MP3 (128 kbps, leveled)"),
+       el("button", { class: "secondary", onclick: async () => {
+         if (confirm(`Delete "${out.title}"?`)) { await request(`outputs/${out.id}`, { method: "DELETE" }); refreshOutputs(); }
+       } }, "Delete")));
+}
+
+const openBooks = new Set();   // job ids of the books left expanded across refreshes
+
 async function refreshOutputs() {
   const outputs = (await (await request("outputs")).json()).outputs;
   const list = $("outputList");
   list.replaceChildren();
   if (!outputs.length) list.append(el("div", { class: "muted" }, "Nothing saved yet."));
-  for (const out of outputs) {
-    const link = (format, label) => el("a", { href: api(`outputs/${out.id}/audio?format=${format}`), download: "" }, label);
-    list.append(el("div", { class: "item" },
-      el("div", { class: "meta" }, el("strong", {}, out.title),
-         el("span", { class: "muted" }, `${formatSeconds(out.duration_s)}, ${new Date(out.created * 1000).toLocaleString()}`
-           + (out.voice_label ? `, voice ${out.voice_label}` : "") + (out.rtf ? `, made at ${(1 / out.rtf).toFixed(2)}x real time` : ""))),
-      ...(out.warnings.length ? [el("div", { class: "warn" }, out.warnings.join("; "))] : []),
-      el("audio", { controls: "", preload: "none", src: api(`outputs/${out.id}/audio?format=wav`) }),
-      el("div", { class: "actions" }, link("wav", "WAV"), link("m4a", "M4A (AAC 128 kbps, leveled)"), link("mp3", "MP3 (128 kbps, leveled)"),
-         el("button", { class: "secondary", onclick: async () => {
-           if (confirm(`Delete "${out.title}"?`)) { await request(`outputs/${out.id}`, { method: "DELETE" }); refreshOutputs(); }
-         } }, "Delete"))));
+  for (const group of groupOutputs(outputs)) {
+    if (!group.album) { list.append(outputItem(group.items[0])); continue; }
+    const jobId = group.items[0].job_id;
+    const seconds = group.items.reduce((sum, out) => sum + out.duration_s, 0);
+    const book = el("details", { class: "book" },
+      el("summary", {}, el("strong", {}, group.album),
+         el("span", { class: "muted" }, ` ${group.items.length} of ${group.items[0].tracks} chapters, ${formatSeconds(seconds)}`)),
+      ...group.items.map(outputItem));
+    book.open = openBooks.has(jobId);
+    book.addEventListener("toggle", () => (book.open ? openBooks.add(jobId) : openBooks.delete(jobId)));
+    list.append(book);
   }
 }
 
@@ -501,6 +560,8 @@ async function deleteJob(job) {
   refreshJobs();
 }
 
+const openJobGroups = new Set();   // keys of chapter groups the viewer opened (or closed, as closed:key)
+
 async function refreshJobs() {
   const jobs = (await (await request("jobs")).json()).jobs;
   const list = $("jobList");
@@ -512,12 +573,29 @@ async function refreshJobs() {
     const progress = `${job.chunks_done} of ${job.chunks_total} parts, ${formatSeconds(job.speech_s)} of audio made`
       + (job.state === "running" || job.state === "paused" || job.state === "interrupted"
          ? `, about ${formatSeconds(jobSecondsLeft(job))} left` : "");
-    const chapters = job.chapters.map((chapter, number) => {
+    const chapterRow = (chapter) => {
       const links = chapter.output_id
         ? ["wav", "m4a", "mp3"].map((format) => el("a", { href: api(`outputs/${chapter.output_id}/audio?format=${format}`), download: "" }, format.toUpperCase()))
         : [el("span", { class: "muted" }, `${chapter.chunks_done} of ${chapter.chunks_total} parts`)];
-      return el("div", { class: "meta" }, el("span", {}, `${number + 1}. ${chapter.part ? `${chapter.part}: ` : ""}${chapter.title}`), ...links);
-    });
+      const index = numberedTitle(chapter.title) ? "" : `${chapter.number}. `;
+      return el("div", { class: "meta" }, el("span", {}, `${index}${chapter.title}`), ...links);
+    };
+    const chapterBlock = (key, label, items) => {
+      const finished = items.filter((chapter) => chapter.output_id).length;
+      const block = el("details", { class: "book" },
+        el("summary", {}, el("strong", {}, label), el("span", { class: "muted" }, ` ${finished} of ${items.length} finished`)),
+        ...items.map(chapterRow));
+      block.open = openJobGroups.has(key) || (!openJobGroups.has(`closed:${key}`) && job.state === "running" && items.some((chapter) => !chapter.output_id) && items.some((chapter) => chapter.chunks_done > 0 || chapter.output_id));
+      block.addEventListener("toggle", () => {
+        openJobGroups.delete(key); openJobGroups.delete(`closed:${key}`);
+        openJobGroups.add(block.open ? key : `closed:${key}`);
+      });
+      return block;
+    };
+    const parts = groupByPart(job.chapters);
+    const chapters = parts.length === 1 && !parts[0].part
+      ? [chapterBlock(`${job.id}`, "Chapters", parts[0].items)]
+      : parts.map((group, index) => chapterBlock(`${job.id}:${index}`, group.part || "Chapters", group.items));
     const warnings = job.chapters.flatMap((chapter) => chapter.warnings.map((w) => `${chapter.title}, ${w}`));
     const restartable = ["ready", "paused", "interrupted", "failed"].includes(job.state);
     list.append(el("div", { class: "item" },

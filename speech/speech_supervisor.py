@@ -49,6 +49,7 @@ from narration import (
     check_chunk,
     length_error,
     new_job,
+    numbered_title,
     read_json,
     shorten_title,
     split_chapters,
@@ -1484,7 +1485,8 @@ class Supervisor:
         duration = written / 2 / SAMPLE_RATE
         title = job["title"]
         if len(job["chapters"]) > 1:
-            title = f"{job['title']} - {number + 1:02d} {chapter_label(chapter)}"
+            index = "" if numbered_title(chapter["title"]) else f"{number + 1:02d} "
+            title = f"{job['title']} - {index}{chapter_label(chapter)}"
         write_json(
             self.library.outputs_dir / f"{output_id}.json",
             {
