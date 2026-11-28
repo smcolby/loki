@@ -575,6 +575,10 @@ class _Body(HTMLParser):
 
         # Decide whether this element's content is left out
         skip = tag in SKIP_TAGS or bool(kinds & NOTE_TYPES)
+        if (tag == "body" or direct_child) and kinds & SKIP_TYPES:
+            skip = True
+            if not self._skipping:
+                self.warnings.add("section skipped", sorted(kinds & SKIP_TYPES)[0])
         if tag == "table" and not self._skipping:
             self.warnings.add("table skipped")
         if tag == "figure" and not self.options.captions:
@@ -714,8 +718,9 @@ def import_epub(raw: bytes, options: Options) -> Book:
         parser = _Body({fragment for fragment in labels if fragment}, options, warnings)
         parser.feed(data.decode("utf-8", errors="replace"))
         parser.close()
-        if parser.types & SKIP_TYPES:
-            warnings.add("section skipped", sorted(parser.types & SKIP_TYPES)[0])
+
+        # Skip a file whose only content was in skipped sections, so it starts no chapter
+        if parser.types & SKIP_TYPES and not any(kind == "block" for kind, _ in parser.tokens):
             continue
 
         # Skip a short page that advertises other books, wherever it falls in the book
