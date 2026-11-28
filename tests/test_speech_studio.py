@@ -271,3 +271,23 @@ def test_chapters_group_by_part_in_order_and_unparted_chapters_form_one_group():
         ("One", [2, 3]),
         ("Two", [4]),
     ]
+
+
+@pytest.mark.parametrize(
+    ("title", "chapter", "expected"),
+    [
+        ("Pale Blue Dot - 01 Wanderers: An Introduction", 1, "Wanderers: An Introduction"),
+        ("Pale Blue Dot - 1. You Are Here", 2, "1. You Are Here"),
+        ("Epic - 02 Part One - Beta", 2, "Part One - Beta"),
+        ("Book - 12 Monkeys", 3, "12 Monkeys"),
+        ("Other - 03 Gamma", 3, "Other - 03 Gamma"),
+    ],
+)
+def test_book_chapter_title_drops_the_book_name_and_the_generated_index(title, chapter, expected):
+    """Under a book heading only the chapter's own title shows; another job's title is unchanged."""
+    out = {
+        "title": title,
+        "chapter": chapter,
+        "album": title.split(" - ")[0] if "Other" not in title else "Epic",
+    }
+    assert run_logic(f"bookChapterTitle({json.dumps(out)})") == expected

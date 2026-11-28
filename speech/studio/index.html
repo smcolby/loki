@@ -333,6 +333,16 @@ function groupByPart(chapters) {
   });
   return groups;
 }
+
+// The title of a chapter shown under its book heading: the book name and the generated two-digit index
+// (which is the chapter's own position) are dropped, since the heading and the order already show them.
+function bookChapterTitle(out) {
+  const prefix = `${out.album} - `;
+  if (!out.title.startsWith(prefix)) return out.title;
+  const index = `${String(out.chapter).padStart(2, "0")} `;
+  const rest = out.title.slice(prefix.length);
+  return rest.startsWith(index) ? rest.slice(index.length) : rest;
+}
 // </logic>
 
 const $ = (id) => document.getElementById(id);
@@ -466,10 +476,10 @@ $("vAdd").addEventListener("click", async () => {
 });
 
 // ---- library ----
-function outputItem(out) {
+function outputItem(out, title = out.title) {
   const link = (format, label) => el("a", { href: api(`outputs/${out.id}/audio?format=${format}`), download: "" }, label);
   return el("div", { class: "item" },
-    el("div", { class: "meta" }, el("strong", {}, out.title),
+    el("div", { class: "meta" }, el("strong", {}, title),
        el("span", { class: "muted" }, `${formatSeconds(out.duration_s)}, ${new Date(out.created * 1000).toLocaleString()}`
          + (out.voice_label ? `, voice ${out.voice_label}` : "") + (out.rtf ? `, made at ${(1 / out.rtf).toFixed(2)}x real time` : ""))),
     ...(out.warnings.length ? [el("div", { class: "warn" }, out.warnings.join("; "))] : []),
@@ -494,7 +504,7 @@ async function refreshOutputs() {
     const book = el("details", { class: "book" },
       el("summary", {}, el("strong", {}, group.album),
          el("span", { class: "muted" }, ` ${group.items.length} of ${group.items[0].tracks} chapters, ${formatSeconds(seconds)}`)),
-      ...group.items.map(outputItem));
+      ...group.items.map((out) => outputItem(out, bookChapterTitle(out))));
     book.open = openBooks.has(jobId);
     book.addEventListener("toggle", () => (book.open ? openBooks.add(jobId) : openBooks.delete(jobId)));
     list.append(book);
