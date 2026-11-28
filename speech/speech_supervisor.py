@@ -54,6 +54,7 @@ from narration import (
     read_json,
     shorten_title,
     split_chapters,
+    spoken_title,
     write_json,
 )
 from textimport import ImportFailureError, Options, import_document
@@ -1321,7 +1322,7 @@ class Supervisor:
             if speak_titles and chapter.part and chapter.part != previous_part:
                 lead.append((shorten_title(chapter.part), PARAGRAPH_PAUSE))
             if speak_titles and chapter.headed:
-                lead.append((shorten_title(chapter.title), PARAGRAPH_PAUSE))
+                lead.append((spoken_title(shorten_title(chapter.title)), PARAGRAPH_PAUSE))
             previous_part = chapter.part
             plan.append(lead + chunks)
         titles = [shorten_title(chapter.title) for chapter in chapters]

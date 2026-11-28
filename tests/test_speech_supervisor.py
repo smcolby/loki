@@ -1521,3 +1521,14 @@ async def test_a_job_output_has_room_tone_instead_of_digital_silence(client, bre
     output_id = done["chapters"][0]["output_id"]
     with wave.open(str(client.app["library"].outputs_dir / f"{output_id}.wav")) as saved:
         assert longest_zero_run(saved.readframes(saved.getnframes())) < 480
+
+
+async def test_create_job_reads_chapter_before_a_numbered_title_but_keeps_the_title(
+    client, tmp_path
+):
+    """The title "1. Alpha" is spoken as "Chapter 1. Alpha" but listed unchanged."""
+    _, job = await create_job(client, "# 1. Alpha\nAlpha words here.\n# Beta\nBeta words here.")
+
+    plan = narration.JobStore(tmp_path / "data").plan(job["id"])
+    assert [chunks[0][0] for chunks in plan] == ["Chapter 1. Alpha", "Beta"]
+    assert [chapter["title"] for chapter in job["chapters"]] == ["1. Alpha", "Beta"]
