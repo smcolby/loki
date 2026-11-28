@@ -168,6 +168,26 @@ def numbered_title(title: str) -> bool:
     return NUMBERED_TITLE.match(title.strip()) is not None
 
 
+LEADING_NUMBER = re.compile(r"\d+(?:[.:)]|$)")
+
+
+def spoken_title(title: str) -> str:
+    """Return a chapter title as it is read aloud, with "Chapter" before a leading number.
+
+    Breeze often clips or drops a number that opens an utterance, so "1. You Are Here"
+    is read as "Chapter 1. You Are Here". Only a number followed by ``.``, ``:``, ``)``
+    or nothing counts, so a title such as "1984 and Beyond" is read unchanged.
+
+    Examples
+    --------
+    >>> spoken_title("1. You Are Here")
+    'Chapter 1. You Are Here'
+    >>> spoken_title("1984 and Beyond")
+    '1984 and Beyond'
+    """
+    return f"Chapter {title}" if LEADING_NUMBER.match(title) else title
+
+
 def chapter_label(chapter: dict[str, Any]) -> str:
     """Return a chapter's title with its part in front, for output titles and file names.
 

@@ -345,3 +345,22 @@ def test_fill_silence_handles_a_single_zero_sample():
     filled = np.frombuffer(nar.fill_silence(pcm), np.int16)
 
     assert filled[1] != 0 and abs(int(filled[1])) < 300
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("1. The Most Precious Thing", "Chapter 1. The Most Precious Thing"),
+        ("12: Darkness", "Chapter 12: Darkness"),
+        ("3) Gamma", "Chapter 3) Gamma"),
+        ("7", "Chapter 7"),
+        ("1984 and Beyond", "1984 and Beyond"),
+        ("100 Years of Change", "100 Years of Change"),
+        ("CHAPTER 1 UP TO THE STARTING LINE", "CHAPTER 1 UP TO THE STARTING LINE"),
+        ("IV: Heaven and Hell", "IV: Heaven and Hell"),
+        ("Dedication", "Dedication"),
+    ],
+)
+def test_spoken_title_puts_chapter_before_a_leading_chapter_number(title, expected):
+    """Breeze clips a title's opening number, so a numbered title is read after "Chapter"."""
+    assert nar.spoken_title(title) == expected
