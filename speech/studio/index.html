@@ -51,6 +51,9 @@
   .item:first-child { border-top: 0; }
   .item .meta { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
   .item audio { width: 100%; }
+  .book { border-top: 1px solid var(--line); padding: 10px 0; }
+  .book > summary { cursor: pointer; }
+  .book > .item { margin-left: 18px; }
   .error { color: var(--bad); }
   .warn { color: var(--warn); }
   a { color: var(--accent); }
@@ -289,6 +292,28 @@ function importSummary(result) {
   }
   return lines;
 }
+
+// Group saved audio for the Library: the chapters of one multi-chapter job form a book, in chapter order;
+// every other output is its own entry. Entries are ordered by their newest output.
+function groupOutputs(outputs) {
+  const books = new Map();
+  const groups = [];
+  for (const out of outputs) {
+    if (!out.job_id || !(out.tracks > 1)) {
+      groups.push({ album: "", items: [out], newest: out.created });
+      continue;
+    }
+    if (!books.has(out.job_id)) {
+      books.set(out.job_id, { album: out.album || out.title, items: [], newest: 0 });
+      groups.push(books.get(out.job_id));
+    }
+    const book = books.get(out.job_id);
+    book.items.push(out);
+    book.newest = Math.max(book.newest, out.created);
+  }
+  for (const book of books.values()) book.items.sort((a, b) => a.chapter - b.chapter);
+  return groups.sort((a, b) => b.newest - a.newest);
+}
 // </logic>
 
 const $ = (id) => document.getElementById(id);
@@ -422,23 +447,38 @@ $("vAdd").addEventListener("click", async () => {
 });
 
 // ---- library ----
+function outputItem(out) {
+  const link = (format, label) => el("a", { href: api(`outputs/${out.id}/audio?format=${format}`), download: "" }, label);
+  return el("div", { class: "item" },
+    el("div", { class: "meta" }, el("strong", {}, out.title),
+       el("span", { class: "muted" }, `${formatSeconds(out.duration_s)}, ${new Date(out.created * 1000).toLocaleString()}`
+         + (out.voice_label ? `, voice ${out.voice_label}` : "") + (out.rtf ? `, made at ${(1 / out.rtf).toFixed(2)}x real time` : ""))),
+    ...(out.warnings.length ? [el("div", { class: "warn" }, out.warnings.join("; "))] : []),
+    el("audio", { controls: "", preload: "none", src: api(`outputs/${out.id}/audio?format=wav`) }),
+    el("div", { class: "actions" }, link("wav", "WAV"), link("m4a", "M4A (AAC 128 kbps, leveled)"), link("mp3", "MP3 (128 kbps, leveled)"),
+       el("button", { class: "secondary", onclick: async () => {
+         if (confirm(`Delete "${out.title}"?`)) { await request(`outputs/${out.id}`, { method: "DELETE" }); refreshOutputs(); }
+       } }, "Delete")));
+}
+
+const openBooks = new Set();   // job ids of the books left expanded across refreshes
+
 async function refreshOutputs() {
   const outputs = (await (await request("outputs")).json()).outputs;
   const list = $("outputList");
   list.replaceChildren();
   if (!outputs.length) list.append(el("div", { class: "muted" }, "Nothing saved yet."));
-  for (const out of outputs) {
-    const link = (format, label) => el("a", { href: api(`outputs/${out.id}/audio?format=${format}`), download: "" }, label);
-    list.append(el("div", { class: "item" },
-      el("div", { class: "meta" }, el("strong", {}, out.title),
-         el("span", { class: "muted" }, `${formatSeconds(out.duration_s)}, ${new Date(out.created * 1000).toLocaleString()}`
-           + (out.voice_label ? `, voice ${out.voice_label}` : "") + (out.rtf ? `, made at ${(1 / out.rtf).toFixed(2)}x real time` : ""))),
-      ...(out.warnings.length ? [el("div", { class: "warn" }, out.warnings.join("; "))] : []),
-      el("audio", { controls: "", preload: "none", src: api(`outputs/${out.id}/audio?format=wav`) }),
-      el("div", { class: "actions" }, link("wav", "WAV"), link("m4a", "M4A (AAC 128 kbps, leveled)"), link("mp3", "MP3 (128 kbps, leveled)"),
-         el("button", { class: "secondary", onclick: async () => {
-           if (confirm(`Delete "${out.title}"?`)) { await request(`outputs/${out.id}`, { method: "DELETE" }); refreshOutputs(); }
-         } }, "Delete"))));
+  for (const group of groupOutputs(outputs)) {
+    if (!group.album) { list.append(outputItem(group.items[0])); continue; }
+    const jobId = group.items[0].job_id;
+    const seconds = group.items.reduce((sum, out) => sum + out.duration_s, 0);
+    const book = el("details", { class: "book" },
+      el("summary", {}, el("strong", {}, group.album),
+         el("span", { class: "muted" }, ` ${group.items.length} of ${group.items[0].tracks} chapters, ${formatSeconds(seconds)}`)),
+      ...group.items.map(outputItem));
+    book.open = openBooks.has(jobId);
+    book.addEventListener("toggle", () => (book.open ? openBooks.add(jobId) : openBooks.delete(jobId)));
+    list.append(book);
   }
 }
 

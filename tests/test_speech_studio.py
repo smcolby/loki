@@ -223,3 +223,25 @@ def test_countdown_falls_one_whole_second_at_a_time_and_stops_at_one(remaining_m
 def test_deadline_moves_only_for_a_change_beyond_the_tolerance(ends_at, candidate, expected):
     """A candidate within 3 s or 25% of the time left is ignored; a missed deadline is replaced."""
     assert run_logic(f"nextDeadline({ends_at}, {candidate}, 0)") == expected
+
+
+def test_library_groups_chapters_of_a_job_into_one_book_in_chapter_order():
+    """Chapters made by one multi-chapter job form one entry, ordered by chapter number."""
+    outputs = [
+        {"id": "b", "created": 20, "job_id": "j1", "album": "Cosmos", "chapter": 2, "tracks": 2},
+        {"id": "a", "created": 10, "job_id": "j1", "album": "Cosmos", "chapter": 1, "tracks": 2},
+    ]
+    groups = run_logic(f"groupOutputs({json.dumps(outputs)})")
+    assert [(g["album"], [o["id"] for o in g["items"]]) for g in groups] == [("Cosmos", ["a", "b"])]
+
+
+def test_library_lists_single_outputs_flat_and_orders_entries_by_newest_chapter():
+    """A one-chapter job or a Generate-tab clip is its own entry; entries sort by newest member."""
+    outputs = [
+        {"id": "solo", "created": 15, "job_id": "j2", "album": "Essay", "chapter": 1, "tracks": 1},
+        {"id": "clip", "created": 5},
+        {"id": "c1", "created": 10, "job_id": "j1", "album": "Cosmos", "chapter": 1, "tracks": 2},
+        {"id": "c2", "created": 30, "job_id": "j1", "album": "Cosmos", "chapter": 2, "tracks": 2},
+    ]
+    groups = run_logic(f"groupOutputs({json.dumps(outputs)})")
+    assert [[o["id"] for o in g["items"]] for g in groups] == [["c1", "c2"], ["solo"], ["clip"]]
