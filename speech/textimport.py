@@ -95,7 +95,7 @@ PART_TITLE = re.compile(
 
 # Chapter titles that follow the last part of a book rather than belong to it
 END_OF_PARTS = re.compile(
-    r"(?i:epilogues?|afterword|acknowledg(?:e)?ments?|appendix\b.*|glossary|about the author)"
+    r"(?i:epilogues?|afterword|acknowledg(?:e)?ments?|appendix|glossary|about the author)\b.*"
 )
 
 # Chapter titles that mark front and back matter, which a listener does not need read aloud
