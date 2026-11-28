@@ -288,7 +288,13 @@ def test_import_epub_title_cases_all_capital_titles_and_drops_a_note_asterisk(la
 
 @pytest.mark.parametrize(
     "title",
-    ["THE FULL PROJECT GUTENBERG™ LICENSE", "Detailed Contents.", "List of Illustrations"],
+    [
+        "THE FULL PROJECT GUTENBERG™ LICENSE",
+        "Detailed Contents.",
+        "List of Illustrations",
+        "Imprint",
+        "Uncopyright",
+    ],
 )
 def test_import_epub_leaves_out_license_and_listing_pages_from_free_ebook_sites(title):
     """A license, a detailed table of contents and a list of figures are not narrated."""
@@ -480,6 +486,23 @@ def test_import_epub_drops_part_page_lines_that_only_repeat_the_part_title():
     )
 
     assert book.text == "# Part One From Eden To Cajamarca\n\n## Alpha\n\nA words.\n"
+
+
+def test_import_epub_reads_a_book_titled_page_with_real_text_as_a_chapter_not_a_part():
+    """A page of text under "Book I" is a chapter; only a page with little text opens a part."""
+    prose = "Of my grandfather I learned good morals and the government of my temper. " * 12
+    book = part_book(
+        [
+            ("Book I", f"<h2>Book I</h2><p>{prose}</p>"),
+            ("Book II", f"<h2>Book II</h2><p>{prose}</p>"),
+        ]
+    )
+
+    assert [(c["title"], c.get("part")) for c in book.chapters] == [
+        ("Book I", None),
+        ("Book II", None),
+    ]
+    assert "# Book I\n\nOf my grandfather" in book.text
 
 
 def test_import_epub_keeps_text_on_a_part_page_as_a_chapter_of_that_part():

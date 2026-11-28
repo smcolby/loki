@@ -79,6 +79,9 @@ PROMO_TEXT = re.compile(
     re.IGNORECASE,
 )
 
+# A page under a part title with this much text of its own is a chapter, not a part
+MAX_PART_PAGE_CHARS = 600
+
 # Number words that can follow "Part", "Book" or "Volume": one to ninety-nine, and ordinals to fifth
 NUMBER_WORD = (
     r"(?i:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
@@ -103,7 +106,7 @@ SKIP_TITLE = re.compile(
     r"cover|title page|half[- ]?title|copyright(?: page| notice)?|contents|table of contents"
     r"|(?:more )?praise(?: for .+)?|(?:other|more) books(?: by .+)?|books by .+|also by .+"
     r"|credits|permissions|about the publisher|index|bibliography|further readings?"
-    r"|for further reading|references|notes|endnotes|colophon|detailed contents"
+    r"|for further reading|references|notes|endnotes|colophon|imprint|uncopyright|detailed contents"
     r"|list of (?:illustrations|figures|tables)"
     r"|(?:the )?full project gutenberg\W{0,3}(?:tm)?\s*license",
     re.IGNORECASE,
@@ -676,7 +679,9 @@ def import_epub(raw: bytes, options: Options) -> Book:
 
     An entry titled like "Part One" or "Book II: 1805" becomes a part: it is written as an
     empty ``#`` heading, and the chapters after it as ``##`` headings, until an epilogue,
-    afterword, appendix or similar closing chapter.
+    afterword, appendix or similar closing chapter. A page under such a title with more
+    than a short epigraph of text is a chapter instead, as in the twelve "Books" of the
+    Meditations.
 
     Parameters
     ----------
@@ -774,10 +779,11 @@ def import_epub(raw: bytes, options: Options) -> Book:
                 paragraphs.append(block)
         paragraphs = tidy_paragraphs(paragraphs, warnings)
 
-        # Write a part title as an empty ``#`` heading, without the lines that only repeat it
-        if PART_TITLE.fullmatch(title):
-            words = set(re.findall(r"\w+", title.lower()))
-            own = [p for p in paragraphs if not set(re.findall(r"\w+", p.lower())) <= words]
+        # Write a part title as an empty ``#`` heading, without the lines that only repeat it;
+        # a page of real text under a title such as "Book I" is a chapter, not a part
+        words = set(re.findall(r"\w+", title.lower()))
+        own = [p for p in paragraphs if not set(re.findall(r"\w+", p.lower())) <= words]
+        if PART_TITLE.fullmatch(title) and sum(map(len, own)) < MAX_PART_PAGE_CHARS:
             sections.append(f"# {title}")
             if own:
                 sections.append(f"## {title}\n\n" + "\n\n".join(own))
