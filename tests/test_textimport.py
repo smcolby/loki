@@ -230,6 +230,27 @@ def test_import_epub_leaves_out_non_linear_files_and_non_body_sections():
     assert kinds(book)["section skipped"] == 2
 
 
+@pytest.mark.parametrize(
+    "marker",
+    ['epub:type="footnotes"', 'role="doc-endnotes"', 'epub:type="endnotes"'],
+    ids=["footnotes type", "endnotes role", "endnotes type"],
+)
+def test_import_epub_leaves_out_a_notes_section_without_dropping_its_chapter(marker):
+    """Notes at the end of a chapter's file are skipped; the chapter above them is read."""
+    notes = f'<section {marker}><ol><li id="fn1">A note.</li></ol></section>'
+    files = {
+        "a.xhtml": page(f"<h1>One</h1><p>First words.</p>{notes}"),
+        "b.xhtml": page(f"<h1>Two</h1><p>Second words.</p>{notes}"),
+    }
+
+    book = ti.import_epub(
+        make_epub(files, [("a.xhtml", "One"), ("b.xhtml", "Two")], kind="ncx"), OPTIONS
+    )
+
+    assert book.text == "# One\n\nFirst words.\n\n# Two\n\nSecond words.\n"
+    assert kinds(book)["section skipped"] == 2
+
+
 def test_import_epub_leaves_out_front_and_back_matter_named_in_the_table_of_contents():
     """Cover, copyright, praise and index entries are not chapters to narrate."""
     names = ["Cover", "Copyright", "One", "Two", "More praise for A Book", "Index"]
