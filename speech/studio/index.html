@@ -315,22 +315,14 @@ function groupOutputs(outputs) {
   return groups.sort((a, b) => b.newest - a.newest);
 }
 
-// Whether a chapter title starts with its own number, so no generated index goes in front of it.
-// Mirrors numbered_title in narration.py.
-function numberedTitle(title) {
-  const text = title.trim();
-  return /^(chapter|part|book|section)\b/i.test(text) || /^\d+(?=[.:)\s]|$)/.test(text) || /^[IVXLCDM]+(?=[.:)])/.test(text);
-}
-
-// Split a job's chapters into runs of consecutive chapters with the same part; each keeps its job-wide number.
+// Split a job's chapters into runs of consecutive chapters with the same part.
 function groupByPart(chapters) {
   const groups = [];
-  chapters.forEach((chapter, index) => {
+  for (const chapter of chapters) {
     const last = groups[groups.length - 1];
-    const item = { ...chapter, number: index + 1 };
-    if (last && last.part === chapter.part) last.items.push(item);
-    else groups.push({ part: chapter.part, items: [item] });
-  });
+    if (last && last.part === chapter.part) last.items.push(chapter);
+    else groups.push({ part: chapter.part, items: [chapter] });
+  }
   return groups;
 }
 
@@ -587,8 +579,7 @@ async function refreshJobs() {
       const links = chapter.output_id
         ? ["wav", "m4a", "mp3"].map((format) => el("a", { href: api(`outputs/${chapter.output_id}/audio?format=${format}`), download: "" }, format.toUpperCase()))
         : [el("span", { class: "muted" }, `${chapter.chunks_done} of ${chapter.chunks_total} parts`)];
-      const index = numberedTitle(chapter.title) ? "" : `${chapter.number}. `;
-      return el("div", { class: "meta" }, el("span", {}, `${index}${chapter.title}`), ...links);
+      return el("div", { class: "meta" }, el("span", {}, chapter.title), ...links);
     };
     const chapterBlock = (key, label, items) => {
       const finished = items.filter((chapter) => chapter.output_id).length;
