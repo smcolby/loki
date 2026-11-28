@@ -292,3 +292,22 @@ def test_interrupt_running_marks_only_running_jobs_and_resets_their_chapter(tmp_
     done_after = store.job(done["id"])
     assert done_after is not None
     assert done_after["state"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("1. You Are Here", True),
+        ("I: The Shores of the Cosmic Ocean", True),
+        ("CHAPTER 1 UP TO THE STARTING LINE", True),
+        ("Chapter Twelve", True),
+        ("12 The Last One", True),
+        ("Dedication", False),
+        ("I Am Here", False),
+        ("Introduction", False),
+        ("Wanderers: An Introduction", False),
+    ],
+)
+def test_numbered_title_detects_a_chapter_title_that_carries_its_own_number(title, expected):
+    """A title that starts with its number needs no generated index in front of it."""
+    assert nar.numbered_title(title) is expected

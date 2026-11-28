@@ -142,6 +142,30 @@ def shorten_title(title: str, limit: int = 60) -> str:
     return title[:cut].rstrip(" ,;:-")
 
 
+NUMBERED_TITLE = re.compile(
+    r"(?:(?i:chapter|part|book|section)\b|\d+(?=[.:)\s]|$)|[IVXLCDM]+(?=[.:)]))"
+)
+
+
+def numbered_title(title: str) -> bool:
+    """Return whether a chapter title starts with its own number.
+
+    Such a title needs no generated index in front of it in the library.
+
+    Examples
+    --------
+    >>> numbered_title("1. You Are Here")
+    True
+    >>> numbered_title("IV: Heaven and Hell")
+    True
+    >>> numbered_title("CHAPTER 1 UP TO THE STARTING LINE")
+    True
+    >>> numbered_title("I Am Here")
+    False
+    """
+    return NUMBERED_TITLE.match(title.strip()) is not None
+
+
 def chapter_label(chapter: dict[str, Any]) -> str:
     """Return a chapter's title with its part in front, for output titles and file names.
 

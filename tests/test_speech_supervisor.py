@@ -1048,16 +1048,16 @@ async def test_a_job_speaks_every_chapter_into_a_library_output(
     assert (done["chunks_done"], done["chars_done"]) == (4, done["chars_total"])
     outputs = (await (await client.get("/api/outputs")).json())["outputs"]
     by_title = {output["title"]: output for output in outputs}
-    assert sorted(by_title) == ["My book - 01 Chapter One", "My book - 02 Chapter Two"]
+    assert sorted(by_title) == ["My book - Chapter One", "My book - Chapter Two"]
     # 11 characters, a 0.8 s pause, then 25 characters at 0.075 s each
-    assert by_title["My book - 01 Chapter One"]["duration_s"] == pytest.approx(3.5, abs=0.06)
-    assert done["chapters"][0]["output_id"] == by_title["My book - 01 Chapter One"]["id"]
+    assert by_title["My book - Chapter One"]["duration_s"] == pytest.approx(3.5, abs=0.06)
+    assert done["chapters"][0]["output_id"] == by_title["My book - Chapter One"]["id"]
     assert [entry["seed"] for entry in logged(breeze_env)] == ["42"] * 4
     assert done["retries"] == 0
     assert [chapter["retries"] for chapter in done["chapters"]] == [[], []]
     assert not list((tmp_path / "data" / "jobs" / job["id"] / "chunks").iterdir())
     exported = await client.get(
-        f"/api/outputs/{by_title['My book - 01 Chapter One']['id']}/audio?format=m4a"
+        f"/api/outputs/{by_title['My book - Chapter One']['id']}/audio?format=m4a"
     )
     assert exported.status == 200
 
@@ -1474,3 +1474,16 @@ def test_charged_seconds_counts_overlapping_chunks_once(chunks, expected):
     charged = [sup.charged_seconds(marks, -1, start, end) for start, end in chunks]
 
     assert charged == expected
+
+
+async def test_a_numbered_title_gets_no_index_in_the_library(client, breeze_env, paced):
+    """The title "1. Alpha" stays as it is, while "Beta" gets the index 02."""
+    book = "# 1. Alpha\nAlpha words here.\n# Beta\nBeta words here."
+    _, job = await create_job(client, book, title="Book")
+
+    await start_job(client, job["id"])
+    done = await wait_for_state(client, job["id"], ("done", "failed"))
+
+    assert done["state"] == "done"
+    outputs = (await (await client.get("/api/outputs")).json())["outputs"]
+    assert sorted(output["title"] for output in outputs) == ["Book - 02 Beta", "Book - 1. Alpha"]

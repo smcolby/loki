@@ -314,6 +314,25 @@ function groupOutputs(outputs) {
   for (const book of books.values()) book.items.sort((a, b) => a.chapter - b.chapter);
   return groups.sort((a, b) => b.newest - a.newest);
 }
+
+// Whether a chapter title starts with its own number, so no generated index goes in front of it.
+// Mirrors numbered_title in narration.py.
+function numberedTitle(title) {
+  const text = title.trim();
+  return /^(chapter|part|book|section)\b/i.test(text) || /^\d+(?=[.:)\s]|$)/.test(text) || /^[IVXLCDM]+(?=[.:)])/.test(text);
+}
+
+// Split a job's chapters into runs of consecutive chapters with the same part; each keeps its job-wide number.
+function groupByPart(chapters) {
+  const groups = [];
+  chapters.forEach((chapter, index) => {
+    const last = groups[groups.length - 1];
+    const item = { ...chapter, number: index + 1 };
+    if (last && last.part === chapter.part) last.items.push(item);
+    else groups.push({ part: chapter.part, items: [item] });
+  });
+  return groups;
+}
 // </logic>
 
 const $ = (id) => document.getElementById(id);
@@ -541,6 +560,8 @@ async function deleteJob(job) {
   refreshJobs();
 }
 
+const openJobGroups = new Set();   // keys of chapter groups the viewer opened (or closed, as closed:key)
+
 async function refreshJobs() {
   const jobs = (await (await request("jobs")).json()).jobs;
   const list = $("jobList");
@@ -552,12 +573,29 @@ async function refreshJobs() {
     const progress = `${job.chunks_done} of ${job.chunks_total} parts, ${formatSeconds(job.speech_s)} of audio made`
       + (job.state === "running" || job.state === "paused" || job.state === "interrupted"
          ? `, about ${formatSeconds(jobSecondsLeft(job))} left` : "");
-    const chapters = job.chapters.map((chapter, number) => {
+    const chapterRow = (chapter) => {
       const links = chapter.output_id
         ? ["wav", "m4a", "mp3"].map((format) => el("a", { href: api(`outputs/${chapter.output_id}/audio?format=${format}`), download: "" }, format.toUpperCase()))
         : [el("span", { class: "muted" }, `${chapter.chunks_done} of ${chapter.chunks_total} parts`)];
-      return el("div", { class: "meta" }, el("span", {}, `${number + 1}. ${chapter.part ? `${chapter.part}: ` : ""}${chapter.title}`), ...links);
-    });
+      const index = numberedTitle(chapter.title) ? "" : `${chapter.number}. `;
+      return el("div", { class: "meta" }, el("span", {}, `${index}${chapter.title}`), ...links);
+    };
+    const chapterBlock = (key, label, items) => {
+      const finished = items.filter((chapter) => chapter.output_id).length;
+      const block = el("details", { class: "book" },
+        el("summary", {}, el("strong", {}, label), el("span", { class: "muted" }, ` ${finished} of ${items.length} finished`)),
+        ...items.map(chapterRow));
+      block.open = openJobGroups.has(key) || (!openJobGroups.has(`closed:${key}`) && job.state === "running" && items.some((chapter) => !chapter.output_id) && items.some((chapter) => chapter.chunks_done > 0 || chapter.output_id));
+      block.addEventListener("toggle", () => {
+        openJobGroups.delete(key); openJobGroups.delete(`closed:${key}`);
+        openJobGroups.add(block.open ? key : `closed:${key}`);
+      });
+      return block;
+    };
+    const parts = groupByPart(job.chapters);
+    const chapters = parts.length === 1 && !parts[0].part
+      ? [chapterBlock(`${job.id}`, "Chapters", parts[0].items)]
+      : parts.map((group, index) => chapterBlock(`${job.id}:${index}`, group.part || "Chapters", group.items));
     const warnings = job.chapters.flatMap((chapter) => chapter.warnings.map((w) => `${chapter.title}, ${w}`));
     const restartable = ["ready", "paused", "interrupted", "failed"].includes(job.state);
     list.append(el("div", { class: "item" },
