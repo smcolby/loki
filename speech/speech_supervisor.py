@@ -47,6 +47,7 @@ from narration import (
     JobStore,
     chapter_label,
     check_chunk,
+    fill_silence,
     length_error,
     new_job,
     numbered_title,
@@ -1173,6 +1174,7 @@ class Supervisor:
                             buffer = carry + block
                             usable = len(buffer) & ~1
                             carry, buffer = buffer[usable:], buffer[:usable]
+                            buffer = fill_silence(buffer)
                             await response.write(buffer)
                             wav.writeframes(buffer)
                             size += len(buffer)
@@ -1181,7 +1183,7 @@ class Supervisor:
                     frames = size / FRAME_BYTES
                     if frames >= CAP_FRAMES:
                         warnings.append(f"chunk {index + 1} reached Breeze's length cap")
-                    silence = bytes(int(pause * SAMPLE_RATE) * 2)
+                    silence = fill_silence(bytes(int(pause * SAMPLE_RATE) * 2))
                     if silence:
                         await response.write(silence)
                         wav.writeframes(silence)
@@ -1472,7 +1474,7 @@ class Supervisor:
             for index, (text, pause) in enumerate(chunks):
                 pcm = self.jobs.chunk_path(job["id"], number, index).read_bytes()
                 silence = bytes(int(pause * SAMPLE_RATE) * 2)
-                wav.writeframes(pcm + silence)
+                wav.writeframes(fill_silence(pcm + silence))
                 spoken.append(
                     {
                         "text": text,

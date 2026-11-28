@@ -35,6 +35,8 @@ MIN_RMS_DB = -50.0
 QUIET_FRAME_DB = -55.0
 MAX_QUIET_SECONDS = 4.0
 FRAME_SECONDS = 0.05
+# Room tone level, about the noise floor of Breeze's own quiet passages
+ROOM_TONE_DB = -60.0
 
 STATES = ("ready", "running", "paused", "interrupted", "failed", "done")
 
@@ -212,6 +214,44 @@ def length_error(samples: np.ndarray, text: str) -> float:
     """
     seconds = max(len(samples) / SAMPLE_RATE, 0.05)
     return abs(math.log(seconds / max(len(text) * SECONDS_PER_CHAR, 0.05)))
+
+
+def fill_silence(pcm: bytes, rng: np.random.Generator | None = None) -> bytes:
+    """Return 16-bit PCM with every exact-zero sample replaced by quiet room tone.
+
+    Some playback devices (wired headphone adapters in particular) power down on digital
+    silence and fade back in when sound returns, which swallows the next word. Low noise at
+    ``ROOM_TONE_DB`` keeps them on and is inaudible at listening levels. Samples that are not
+    zero are unchanged, so the length and timing stay the same.
+
+    Parameters
+    ----------
+    pcm : bytes
+        Mono signed 16-bit little-endian samples.
+    rng : numpy.random.Generator, optional
+        Source of the noise; a fresh generator when omitted.
+
+    Returns
+    -------
+    bytes
+        The same samples with room tone in place of the zeros.
+    """
+    samples = np.frombuffer(pcm, dtype=np.int16)
+    zero = samples == 0
+    if not zero.any():
+        return pcm
+
+    # Draw low-passed noise at the room tone level, nudging rounded zeros off zero
+    rng = rng or np.random.default_rng()
+    count = int(zero.sum())
+    noise = np.convolve(rng.standard_normal(count + 7), np.ones(8) / 8, mode="valid")
+    noise *= 10 ** (ROOM_TONE_DB / 20) * 32768 * np.sqrt(8)
+    tone = np.clip(np.round(noise), -32767, 32767).astype(np.int16)
+    tone[tone == 0] = rng.choice(np.array([-1, 1], dtype=np.int16), int((tone == 0).sum()))
+
+    filled = samples.copy()
+    filled[zero] = tone
+    return filled.tobytes()
 
 
 def check_chunk(samples: np.ndarray, text: str, *, hit_cap: bool) -> str | None:
