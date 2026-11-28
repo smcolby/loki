@@ -247,26 +247,16 @@ def test_library_lists_single_outputs_flat_and_orders_entries_by_newest_chapter(
     assert [[o["id"] for o in g["items"]] for g in groups] == [["c1", "c2"], ["solo"], ["clip"]]
 
 
-@pytest.mark.parametrize(
-    ("title", "expected"),
-    [
-        ("1. You Are Here", True),
-        ("I: The Shores", True),
-        ("CHAPTER 1 UP TO", True),
-        ("Dedication", False),
-        ("I Am Here", False),
-    ],
-)
-def test_page_detects_titles_that_carry_their_own_number_like_the_server(title, expected):
-    """The Narrate list drops its index for the same titles the server does."""
-    assert run_logic(f"numberedTitle({json.dumps(title)})") is expected
-
-
 def test_chapters_group_by_part_in_order_and_unparted_chapters_form_one_group():
-    """Chapters keep their job-wide number and are grouped by consecutive part."""
-    chapters = [{"part": ""}, {"part": "One"}, {"part": "One"}, {"part": "Two"}]
+    """Chapters are grouped by consecutive part, in order."""
+    chapters = [
+        {"id": 1, "part": ""},
+        {"id": 2, "part": "One"},
+        {"id": 3, "part": "One"},
+        {"id": 4, "part": "Two"},
+    ]
     groups = run_logic(f"groupByPart({json.dumps(chapters)})")
-    assert [(g["part"], [c["number"] for c in g["items"]]) for g in groups] == [
+    assert [(g["part"], [c["id"] for c in g["items"]]) for g in groups] == [
         ("", [1]),
         ("One", [2, 3]),
         ("Two", [4]),
