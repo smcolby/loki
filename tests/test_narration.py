@@ -311,3 +311,37 @@ def test_interrupt_running_marks_only_running_jobs_and_resets_their_chapter(tmp_
 def test_numbered_title_detects_a_chapter_title_that_carries_its_own_number(title, expected):
     """A title that starts with its number needs no generated index in front of it."""
     assert nar.numbered_title(title) is expected
+
+
+# ---- room tone ----
+
+
+def test_fill_silence_replaces_digital_silence_with_quiet_room_tone():
+    """Exact zeros become noise near -60 dBFS; every other sample and the length are unchanged."""
+    speech = (8000 * np.sin(np.arange(4800) * 0.115) + 0.5).astype(np.int16)
+    speech[speech == 0] = 1
+    pcm = np.concatenate([speech, np.zeros(12000, np.int16), speech]).tobytes()
+
+    filled = np.frombuffer(nar.fill_silence(pcm), np.int16)
+
+    assert len(filled) * 2 == len(pcm)
+    assert not (filled == 0).any()
+    assert np.array_equal(filled[:4800], speech) and np.array_equal(filled[-4800:], speech)
+    tone = filled[4800:-4800].astype(np.float64) / 32768
+    assert 20 * np.log10(np.sqrt(np.mean(tone**2))) == pytest.approx(-60, abs=1.5)
+
+
+def test_fill_silence_returns_audio_without_zeros_unchanged():
+    """Audio that has no exact zeros passes through byte for byte."""
+    pcm = np.array([5, -3, 7, 1], np.int16).tobytes()
+
+    assert nar.fill_silence(pcm) == pcm
+
+
+def test_fill_silence_handles_a_single_zero_sample():
+    """One isolated zero becomes a small non-zero value."""
+    pcm = np.array([500, 0, -500], np.int16).tobytes()
+
+    filled = np.frombuffer(nar.fill_silence(pcm), np.int16)
+
+    assert filled[1] != 0 and abs(int(filled[1])) < 300

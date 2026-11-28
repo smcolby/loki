@@ -1487,3 +1487,37 @@ async def test_a_numbered_title_gets_no_index_in_the_library(client, breeze_env,
     assert done["state"] == "done"
     outputs = (await (await client.get("/api/outputs")).json())["outputs"]
     assert sorted(output["title"] for output in outputs) == ["Book - 02 Beta", "Book - 1. Alpha"]
+
+
+def longest_zero_run(pcm: bytes) -> int:
+    """Return the length in samples of the longest run of exact digital silence."""
+    zero = np.frombuffer(pcm, np.int16) == 0
+    edges = np.diff(np.concatenate([[0], zero.astype(np.int8), [0]]))
+    runs = np.flatnonzero(edges == -1) - np.flatnonzero(edges == 1)
+    return int(runs.max()) if runs.size else 0
+
+
+async def test_generated_audio_has_room_tone_instead_of_digital_silence(client, breeze_env):
+    """Pauses carry quiet noise, so playback devices do not power down and fade in the next word."""
+    text = " ".join(f"Sentence number {i} is here." for i in range(40))
+
+    status, body, headers = await generate(client, text)
+
+    assert status == 200
+    assert longest_zero_run(body) < 480
+    output = client.app["library"].outputs_dir / f"{headers['X-Output-Id']}.wav"
+    with wave.open(str(output)) as saved:
+        assert longest_zero_run(saved.readframes(saved.getnframes())) < 480
+
+
+async def test_a_job_output_has_room_tone_instead_of_digital_silence(client, breeze_env, paced):
+    """Pauses between a job's chunks carry quiet noise rather than exact zeros."""
+    _, job = await create_job(client, title="My book")
+
+    await start_job(client, job["id"])
+    done = await wait_for_state(client, job["id"], ("done", "failed"))
+
+    assert done["state"] == "done"
+    output_id = done["chapters"][0]["output_id"]
+    with wave.open(str(client.app["library"].outputs_dir / f"{output_id}.wav")) as saved:
+        assert longest_zero_run(saved.readframes(saved.getnframes())) < 480
