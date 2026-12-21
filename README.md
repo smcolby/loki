@@ -42,7 +42,7 @@ ports:
 
 llama:
   models_dir: ~/.llms                               # One subdirectory per model.
-  ref: 23deec025587a58469bdf0120313ff88a1ddcc7b     # llama.cpp commit to build.
+  ref: b4db4ebf88c515e9d525c4065748741e0912e829     # llama.cpp commit to build.
   gpu_targets: gfx1100                              # AMD GPU architecture (rocminfo | grep gfx).
   rocm_version: 7.2.4                               # ROCm toolchain and bundled runtime.
   max_loaded: 1                                     # Models kept in VRAM at once.
@@ -78,12 +78,13 @@ Edit `kiwix_files` (datasets [here](https://download.kiwix.org/zim/)) to match w
 `loki` serves hand-curated GGUF files; it never downloads models. Each subdirectory of `llama.models_dir` that contains a `preset.ini` becomes one or more models. A section header names the model id clients request, and its options are `llama-server` long option names:
 
 ```ini
-; ~/.llms/gemma4-31b-iq4xs/preset.ini
-[gemma4-31b-iq4xs]
-model = gemma-4-31B-it-IQ4_XS.gguf
-model-draft = mtp-gemma-4-31B-it-Q8_0.gguf
-spec-type = draft-mtp
-ctx-size = 163840
+; ~/.llms/muse-glimmer-1.5-30b-int4/preset.ini
+[muse-glimmer-1.5-30b-int4]
+model = Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+model-draft = dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf
+mmproj = mmproj-Muse-Glimmer-1.5-30B-INT4.gguf
+spec-type = draft-dflash2
+ctx-size = 262144
 temp = 1.0
 ```
 

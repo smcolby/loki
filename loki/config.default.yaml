@@ -14,7 +14,7 @@ ports:
 llama:
   # Each subdirectory holding a preset.ini is served as one model (see README).
   models_dir: ~/.llms
-  ref: 23deec025587a58469bdf0120313ff88a1ddcc7b  # llama.cpp commit to build
+  ref: b4db4ebf88c515e9d525c4065748741e0912e829  # llama.cpp commit to build (b13489)
   gpu_targets: gfx1100   # AMD GPU architecture (rocminfo | grep gfx)
   rocm_version: 7.2.4    # ROCm build toolchain and bundled runtime
   max_loaded: 1          # Models kept in VRAM at once; least recently used is unloaded
@@ -88,7 +88,7 @@ speech:
 # Text model the gateway loads when it starts, so the first prompt skips the load.
 # It stays loaded until a request for another model swaps it out. Leave it out to
 # load nothing until the first request, for example:
-#   preload: qwen3.8-27b-iq4xs
+#   preload: muse-glimmer-1.5-30b-int4
 
 # ZIM archives to download during `loki setup`.
 # Each entry requires a name (used for display) and a direct download URL.

@@ -14,7 +14,7 @@ ports:
 llama:
   # Each subdirectory holding a preset.ini is served as one model (see README).
   models_dir: ~/.llms
-  ref: 23deec025587a58469bdf0120313ff88a1ddcc7b  # llama.cpp commit to build
+  ref: b4db4ebf88c515e9d525c4065748741e0912e829  # llama.cpp commit to build (b13489)
   gpu_targets: gfx1100   # AMD GPU architecture (rocminfo | grep gfx)
   rocm_version: 7.2.4    # ROCm build toolchain and bundled runtime
   max_loaded: 1          # Models kept in VRAM at once; least recently used is unloaded
@@ -24,9 +24,10 @@ llama:
     n-gpu-layers: 99     # Keep every layer on the GPU
     fit: "off"           # Fail loudly instead of shrinking context or layers to fit
     flash-attn: "on"
-    cache-type-k: q4_0   # Quantized KV cache for long contexts
-    cache-type-v: q4_0
-    parallel: 1          # One request slot, so the full context goes to it
+    cache-type-k: q8_0   # 8-bit KV cache, matching Strata's int8 KV
+    cache-type-v: q8_0
+    parallel: 2          # Two request slots that share one KV pool
+    kv-unified: true     # Any slot can use the full context
     cache-ram: 8192      # MiB of host RAM for reusable prompt prefixes
     ctx-checkpoints: 32
 
@@ -127,7 +128,7 @@ speech:
   data_dir: /home/you/.llms/breeze
 
 # Text model the gateway loads when it starts, so the first prompt skips the load
-preload: swift-qwen3.8-flash-next-iq3_xxs
+preload: muse-glimmer-1.5-30b-int4
 
 # ZIM archives to download during `loki setup`.
 # Each entry requires a name (used for display) and a direct download URL.

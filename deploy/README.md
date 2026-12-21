@@ -20,6 +20,9 @@ Download each file into the directory shown, under `~/.llms`.
 
 | Directory | File | Source (Hugging Face) |
 | --- | --- | --- |
+| `muse-glimmer-1.5-30b-int4` | `Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf` | `meta-models/Muse-Glimmer-1.5-30B-GGUF` |
+| `muse-glimmer-1.5-30b-int4` | `dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf` | `meta-models/Muse-Glimmer-1.5-30B-GGUF` |
+| `muse-glimmer-1.5-30b-int4` | `mmproj-Muse-Glimmer-1.5-30B-INT4.gguf` | `meta-models/Muse-Glimmer-1.5-30B-GGUF` |
 | `qwen-image-2.1` | `qwen-image-2.1-Q8_0.gguf` | `unsloth/Qwen-Image-2.1-GGUF` |
 | `qwen-image-2.1` | `qwen-image-2.1-turbo-Q8_0.gguf` | `unsloth/Qwen-Image-2.1-Turbo-GGUF` |
 | `qwen-image-2.1` | `Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf` | `unsloth/Qwen3-VL-8B-Instruct-GGUF` |
