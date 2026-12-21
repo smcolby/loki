@@ -8,7 +8,6 @@ The configuration of a working loki stack on one RX 7900 XTX (24 GB) with 32 GB 
 | --- | --- |
 | `config.yaml` | `config.yaml` at the repository root |
 | `models/<model>/preset.ini` | `~/.llms/<model>/preset.ini` |
-| `models/muse-glimmer-30b-q4/chat-template.jinja` | `~/.llms/muse-glimmer-30b-q4/` |
 | `models/strata/swift.json` | `~/.llms/strata/` |
 | `open-webui/config.json` | Open WebUI, **Admin Panel > Settings > Database > Import Config** |
 | `open-webui/models.json` | Open WebUI, **Workspace > Models > Import** |
@@ -21,13 +20,6 @@ Download each file into the directory shown, under `~/.llms`.
 
 | Directory | File | Source (Hugging Face) |
 | --- | --- | --- |
-| `gemma4-31b-iq4xs` | `gemma-4-31B-it-IQ4_XS.gguf` | `unsloth/gemma-4-31B-it-GGUF` |
-| `gemma4-31b-iq4xs` | `mtp-gemma-4-31B-it-Q8_0.gguf` | `unsloth/gemma-4-31B-it-GGUF`, `MTP/` |
-| `muse-glimmer-30b-q4` | `Muse-Glimmer-30B-UD-Q4_K_XL.gguf` | `unsloth/Muse-Glimmer-30B-GGUF` |
-| `muse-glimmer-30b-q4` | `dflash-kquant.gguf` | `unsloth/Muse-Glimmer-30B-GGUF` |
-| `qwen3.8-27b-iq4xs` | `Qwen3.8-27B-UD-IQ4_XS.gguf` | `unsloth/Qwen3.8-27B-GGUF` |
-| `qwen3.8-27b-iq4xs` | `mmproj-Qwen3.8-27B-Q8_0.gguf` | `unsloth/Qwen3.8-27B-GGUF` publishes `mmproj-F16.gguf`; download it under this name or quantize it to Q8_0 |
-| `swift-qwen3.8-27b-iq4xs` | `Swift-1.5-Qwen3.8-27B-IQ4_XS.gguf` | `ukisai/Swift-1.5-Qwen3.8-27B-GGUF` |
 | `qwen-image-2.1` | `qwen-image-2.1-Q8_0.gguf` | `unsloth/Qwen-Image-2.1-GGUF` |
 | `qwen-image-2.1` | `qwen-image-2.1-turbo-Q8_0.gguf` | `unsloth/Qwen-Image-2.1-Turbo-GGUF` |
 | `qwen-image-2.1` | `Qwen3-VL-8B-Instruct-UD-Q4_K_XL.gguf` | `unsloth/Qwen3-VL-8B-Instruct-GGUF` |
