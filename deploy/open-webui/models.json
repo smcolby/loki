@@ -94,6 +94,53 @@
     "is_active": true
   },
   {
+    "id": "swift-qwen4-35b-a3b-q3_k_xl",
+    "base_model_id": null,
+    "name": "swift-qwen4-35b-a3b-q3_k_xl",
+    "meta": {
+      "profile_image_url": "/static/favicon.png",
+      "description": null,
+      "capabilities": {
+        "file_context": true,
+        "vision": true,
+        "file_upload": true,
+        "web_search": true,
+        "image_generation": true,
+        "code_interpreter": true,
+        "citations": true,
+        "status_updates": true,
+        "builtin_tools": true
+      },
+      "knowledge": null,
+      "suggestion_prompts": null,
+      "tags": [],
+      "builtinTools": {
+        "time": true,
+        "memory": false,
+        "chats": true,
+        "notes": false,
+        "knowledge": false,
+        "channels": false,
+        "web_search": true,
+        "image_generation": true,
+        "code_interpreter": true,
+        "calendar": false,
+        "automations": false,
+        "tasks": false,
+        "user_input": false
+      },
+      "toolIds": [
+        "local_kiwix_search"
+      ]
+    },
+    "params": {
+      "function_calling": "native",
+      "compact_token_threshold": 183500,
+      "reasoning_effort": "low"
+    },
+    "is_active": true
+  },
+  {
     "id": "image_studio.draft",
     "base_model_id": null,
     "name": "Image Studio: Draft",

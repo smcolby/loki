@@ -99,7 +99,7 @@ def test_cleanup_keeps_current_images(mocker, gateway_sources):
         {
             "loki-llama": [LLAMA.split(":")[1]],
             "loki-gateway": [gateway_tag(gateway_sources)],
-            "loki-strata": ["gfx1100-rocm7.10.0a20251120-c6f6427d9de9016fd92d13e29740f65625261df7"],
+            "loki-strata": ["gfx1100-rocm7.10.0a20251120-60ae5d102c20aa51bde0eeb77ab4cb21d935973b"],
         },
     )
 

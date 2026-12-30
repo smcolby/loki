@@ -153,7 +153,7 @@ class StrataConfig(BaseModel):
 
     engines: dict[str, str] = {}
     data_dir: Path = Field(default=Path("~/.llms/strata"), validate_default=True)
-    ref: str = "c6f6427d9de9016fd92d13e29740f65625261df7"
+    ref: str = "60ae5d102c20aa51bde0eeb77ab4cb21d935973b"
     gpu_targets: str = "gfx1100"
     rocm_version: str = "7.10.0a20251120"
 

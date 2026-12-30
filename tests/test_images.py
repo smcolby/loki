@@ -10,7 +10,7 @@ from loki.cli import _build_services, _images, _missing_services
 from loki.config import ImageConfig, ImageEngineConfig, SpeechConfig, gateway_tag
 
 LLAMA = "loki-llama:gfx1100-rocm7.2.4-abc123"
-STRATA = "loki-strata:gfx1100-rocm7.10.0a20251120-c6f6427d9de9016fd92d13e29740f65625261df7"
+STRATA = "loki-strata:gfx1100-rocm7.10.0a20251120-60ae5d102c20aa51bde0eeb77ab4cb21d935973b"
 
 
 def _inspect(mocker, present: set[str]):
