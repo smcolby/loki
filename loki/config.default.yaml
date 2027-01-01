@@ -56,7 +56,7 @@ pyroclast:
   ref: 8ffb066a3353fbb77ce2dfbb7a7cafa1d4c233be
   gpu_targets: gfx1100
   rocm_version: 7.2.4
-  kernels: nemochonk,nemochonka,nemochonki,nemochonkm,probe
+  kernels: nemochonk,nemochonka,nemochonki,nemochonkm,qwen4,qwen4f,qwen4g,qwen4i,probe
   gpus: ["0"]
   env: {}
 

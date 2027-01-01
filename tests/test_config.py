@@ -550,21 +550,36 @@ def test_image_names_carry_every_build_input():
     config = LokiConfig(
         llama=LlamaConfig(ref="aaa", gpu_targets="gfx1201", rocm_version="7.2.4"),
         pyroclast=PyroclastConfig(
-            ref="eeeeeeeeeeeeffff", gpu_targets="gfx1100", rocm_version="7.2.4"
+            ref="eeeeeeeeeeeeffff",
+            gpu_targets="gfx1100",
+            rocm_version="7.2.4",
+            kernels="nemochonk,probe",
         ),
         strata=StrataConfig(ref="bbb", gpu_targets="gfx1100", rocm_version="7.10.0a1"),
         image=ImageConfig(ref="ccc", gpu_targets="gfx1030", rocm_version="7.2.3"),
         speech=SpeechConfig(ref="ddddddddddddeeee", rocm_version="7.2.4", torch_version="2.9.1"),
     )
 
-    assert image_names(config, "0123abcd", "feed12345678", "cafe98765432") == {
+    names = image_names(config, "0123abcd", "feed12345678", "cafe98765432")
+
+    assert names == {
         "llama": "loki-llama:gfx1201-rocm7.2.4-aaa",
-        "pyroclast": "loki-pyroclast:gfx1100-rocm7.2.4-eeeeeeeeeeee-cafe98765432",
+        "pyroclast": "loki-pyroclast:gfx1100-rocm7.2.4-eeeeeeeeeeee-d062297c-cafe98765432",
         "strata": "loki-strata:gfx1100-rocm7.10.0a1-bbb",
         "image": "loki-image:gfx1030-rocm7.2.3-ccc",
         "speech": "loki-speech:rocm7.2.4-torch2.9.1-dddddddddddd-feed12345678",
         "gateway": "loki-gateway:0123abcd",
     }
+
+    with_flash = config.model_copy(
+        update={
+            "pyroclast": config.pyroclast.model_copy(update={"kernels": "nemochonk,qwen4g,probe"})
+        }
+    )
+    assert (
+        image_names(with_flash, "0123abcd", "feed12345678", "cafe98765432")["pyroclast"]
+        != names["pyroclast"]
+    )
 
 
 def test_image_names_truncate_llama_and_rdna_boosts_refs():

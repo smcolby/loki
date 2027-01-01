@@ -4,8 +4,8 @@ Configuration for a dual RX 7900 XTX (`48 GB` VRAM, `64 GB` RAM) loki workstatio
 
 ## GPU layout
 
-- **GPU 0 (PCIe x16):** Pyroclast serving `nemochonk-nano-95b-a7b-mxfp4_moe` (preloaded at startup, `1M` native `f16` KV, 3 slots, vision, MTP).
-- **GPU 1 (secondary card):** `image-qwen-image-base`, `image-qwen-image-turbo`, and `speech-breeze` (`workers: 2`). Disjoint GPU assignments in the gateway let Open WebUI agents running NemoChonk invoke image or speech generation with zero model swapping.
+- **GPU 0 (PCIe x16):** Pyroclast serving `nemochonk-nano-95b-a7b-mxfp4_moe` (preloaded at startup, `1M` native `f16` KV, 3 slots, vision, MTP) and `swift-1.5-qwen3.8-flash-next-iq3_s_g8` (`262K` `int8` KV, 3 slots, vision, MTP).
+- **GPU 1 (secondary card):** `image-qwen-image-base`, `image-qwen-image-turbo`, and `speech-breeze` (`workers: 2`). Disjoint GPU assignments in the gateway let Open WebUI agents running Pyroclast models invoke image or speech generation with zero model swapping.
 - **GPUs 0 + 1 (`tp=2 exact`):** Radiance Omni serving `muse-glimmer-1.5-30b-superquant` (`3x 1M` `i8` KV) and `muse-glimmer-1.5-30b-iq6r` (`3x 1M` `i8` KV) with OpenAI and Anthropic `/v1/messages` endpoints. Switching to Muse Glimmer unloads Pyroclast and any active GPU 1 engine; switching back unloads Radiance.
 
 See [LLM engines](../docs/llm-engines.md) and [Multi-GPU routing and API](../docs/multi-gpu-and-api.md) for configuration details.
@@ -29,6 +29,9 @@ Download each file into the directory shown under `~/.llms`.
 | `nemochonk-nano-95b-a7b-mxfp4_moe` | `NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-MXFP4_MOE-00001-of-00002.gguf` and `00002-of-00002.gguf` | `Xylolabs/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF` (`MXFP4_MOE/`) |
 | `nemochonk-nano-95b-a7b-mxfp4_moe` | `mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf` | `unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF` |
 | `nemochonk-nano-95b-a7b-mxfp4_moe` | `mmproj-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf` | `unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF` |
+| `swift-1.5-qwen3.8-flash-next-iq3_s_g8` | `Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S_G8-00001-of-00002.gguf` and `00002-of-00002.gguf` | `ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF` |
+| `swift-1.5-qwen3.8-flash-next-iq3_s_g8` | `mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf` | `ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF` |
+| `swift-1.5-qwen3.8-flash-next-iq3_s_g8` | `mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf` | `unsloth/Qwen3.8-Flash-Next-GGUF` (`MTP/`) |
 | `radiance` | `muse-glimmer-1.5-30b-superquant-16gb-v1.omni` | `rkcth/Muse-Glimmer-1.5-30B-Radiance-Omni` |
 | `radiance` | `Muse-Glimmer-1.5-30B-IQ6R-V4-DFlash2.rad` | `polecat19/Muse-Glimmer-1.5-30B-IQ6R-V4-DFlash2-Radiance` |
 | `qwen-image-2.1` | `qwen-image-2.1-Q8_0.gguf` | `unsloth/Qwen-Image-2.1-GGUF` |

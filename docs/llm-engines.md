@@ -91,13 +91,13 @@ pyroclast:
   ref: 8ffb066a3353fbb77ce2dfbb7a7cafa1d4c233be
   gpu_targets: gfx1100
   rocm_version: 7.2.4
-  kernels: nemochonk,nemochonka,nemochonki,nemochonkm,probe
+  kernels: nemochonk,nemochonka,nemochonki,nemochonkm,qwen4,qwen4f,qwen4g,qwen4i,probe
   gpus: ["0"]
   env:
     ROCR_VISIBLE_DEVICES: "GPU-775e3b1e0ebc3176"
 ```
 
-Each entry runs as Compose service `pyroclast-<name>` (container `loki-pyroclast-<name>`). Engine arguments must not include `--bind`, `--port`, or `--hosts`, which the supervisor provides. Pyroclast serves OpenAI endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/responses`) with vision input; Anthropic `/v1/messages` requests targeting a Pyroclast model return HTTP `400`.
+Each entry runs as Compose service `pyroclast-<name>` (container `loki-pyroclast-<name>`). Engine arguments must not include `--bind`, `--port`, or `--hosts`, which the supervisor provides. `pyroclast.kernels` selects which HIP kernel families compile into the container image, and its hash forms part of the `loki-pyroclast` image tag so adding a kernel family builds a new image cleanly (for example, `qwen4,qwen4f,qwen4g,qwen4i` for Qwen3.8-Flash-Next with vision). Pyroclast serves OpenAI endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/responses`) with vision input (`--eyes`, using `Pillow` installed in the image); Anthropic `/v1/messages` requests targeting a Pyroclast model return HTTP `400`.
 
 ## Strata (optional)
 

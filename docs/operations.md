@@ -52,7 +52,7 @@ Local image tags encode every build input:
 | --- | --- |
 | `loki-gateway` | `loki-gateway:<source hash>` |
 | `loki-llama` | `loki-llama:<gpu_targets>-rocm<rocm_version>-<ref>[-<rdna_boosts_ref>]` |
-| `loki-pyroclast` | `loki-pyroclast:<gpu_targets>-rocm<rocm_version>-<ref[:12]>-<source hash>` |
+| `loki-pyroclast` | `loki-pyroclast:<gpu_targets>-rocm<rocm_version>-<ref[:12]>-<kernels hash>-<source hash>` |
 | `loki-strata` | `loki-strata:<gpu_targets>-rocm<rocm_version>-<ref>` |
 | `loki-image` | `loki-image:<gpu_targets>-rocm<rocm_version>-<ref>` |
 | `loki-speech` | `loki-speech:rocm<rocm_version>-torch<torch_version>-<ref[:12]>-<source hash>` |

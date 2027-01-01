@@ -490,7 +490,7 @@ class PyroclastConfig(BaseModel):
     ref: str = "8ffb066a3353fbb77ce2dfbb7a7cafa1d4c233be"
     gpu_targets: str = "gfx1100"
     rocm_version: str = "7.2.4"
-    kernels: str = "nemochonk,nemochonka,nemochonki,nemochonkm,probe"
+    kernels: str = "nemochonk,nemochonka,nemochonki,nemochonkm,qwen4,qwen4f,qwen4g,qwen4i,probe"
     env: dict[str, str] = {}
     gpus: list[str] = Field(default_factory=lambda: ["0"])
 
@@ -995,10 +995,12 @@ def image_names(
     llama_ref = (
         f"{llama.ref[:12]}-{llama.rdna_boosts_ref[:12]}" if llama.rdna_boosts_ref else llama.ref
     )
+    pyro_kernels = hashlib.sha256(pyro.kernels.encode()).hexdigest()[:8]
     return {
         "llama": f"loki-llama:{llama.gpu_targets}-rocm{llama.rocm_version}-{llama_ref}",
         "pyroclast": (
-            f"loki-pyroclast:{pyro.gpu_targets}-rocm{pyro.rocm_version}-{pyro.ref[:12]}-{pyroclast}"
+            f"loki-pyroclast:{pyro.gpu_targets}-rocm{pyro.rocm_version}"
+            f"-{pyro.ref[:12]}-{pyro_kernels}-{pyroclast}"
         ),
         "strata": f"loki-strata:{strata.gpu_targets}-rocm{strata.rocm_version}-{strata.ref}",
         "image": f"loki-image:{image.gpu_targets}-rocm{image.rocm_version}-{image.ref}",

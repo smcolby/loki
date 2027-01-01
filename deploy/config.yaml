@@ -66,7 +66,7 @@ radiance:
       control-vector: disabled
       reasoning-effort: low
 
-# Pyroclast serves NemoChonk Nano 95B-A7B MXFP4_MOE on GPU 0 (x16) only, leaving GPU 1 free
+# Pyroclast serves single-GPU MoE models on GPU 0 (x16) only, leaving GPU 1 free
 # for concurrent image and speech generation with zero swapping.
 pyroclast:
   engines:
@@ -91,11 +91,34 @@ pyroclast:
         - "44"
         - --ctx
         - "1048576"
+    swift-flash-next:
+      model: swift-1.5-qwen3.8-flash-next-iq3_s_g8
+      args:
+        - --model
+        - /home/you/.llms/swift-1.5-qwen3.8-flash-next-iq3_s_g8/Swift-Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S_G8-00001-of-00002.gguf
+        - --draft
+        - /home/you/.llms/swift-1.5-qwen3.8-flash-next-iq3_s_g8/mtp-Qwen3.8-Flash-Next-shared-Q8_0.gguf
+        - --eyes
+        - /home/you/.llms/swift-1.5-qwen3.8-flash-next-iq3_s_g8/mmproj-Swift-Qwen3.8-Flash-Next-BF16.gguf
+        - --eyes-memory
+        - file
+        - --table
+        - disk
+        - --kv
+        - int8
+        - --slots
+        - "3"
+        - --reserve
+        - "1.5"
+        - --ram
+        - "46"
+        - --ctx
+        - "262144"
   models_dir: ~/.llms
   ref: 8ffb066a3353fbb77ce2dfbb7a7cafa1d4c233be
   gpu_targets: gfx1100
   rocm_version: 7.2.4
-  kernels: nemochonk,nemochonka,nemochonki,nemochonkm,probe
+  kernels: nemochonk,nemochonka,nemochonki,nemochonkm,qwen4,qwen4f,qwen4g,qwen4i,probe
   gpus: ["0"]
   env:
     ROCR_VISIBLE_DEVICES: "GPU-775e3b1e0ebc3176"
