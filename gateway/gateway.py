@@ -1,15 +1,15 @@
 """Route OpenAI and Anthropic API requests to whichever engine serves the model.
 
-loki runs llama-server, Strata, and sd-server side by side, but one GPU holds
-only one of them at a time. The gateway publishes a single API: it merges the engines'
-model lists, sends each request to the engine that owns the requested model,
-and unloads every other engine's models before the first request to a
-different engine. Requests to the engine that already holds the GPU pass
-straight through; a request for another engine waits for in-flight requests to
-finish, then swaps. An optional preload loads one text model at startup, and
-``/strata/`` serves the live Strata engine's web dashboard read-only. ``/breeze/``
-serves the Breeze speech Studio: its generation requests claim the GPU like any
-model request, while its page, voice library, and status pass through without one.
+loki runs llama-server, Radiance Omni, Pyroclast, Strata, sd-server, and Breeze
+TTS 2 behind one HTTP gateway. The gateway merges the text engines' model lists,
+routes each request to the engine serving the requested model, and arbitrates
+GPU access using per-engine GPU assignments. Engines on disjoint GPUs run
+concurrently without unloading each other; a request for an engine whose GPUs
+overlap with another active engine drains in-flight requests and unloads the
+conflicting engines before proceeding. An optional preload loads one text model
+in the background at startup. ``/strata/`` serves the active Strata engine's
+web dashboard read-only, and ``/breeze/`` relays Breeze Studio while claiming a
+GPU only for generation and narration job starts.
 """
 
 import asyncio
@@ -43,9 +43,13 @@ HOP_BY_HOP = frozenset(
         "upgrade",
     }
 )
-TEXT_PATHS = (
+OPENAI_TEXT_PATHS = (
     "/v1/chat/completions",
     "/v1/completions",
+    "/v1/responses",
+)
+TEXT_PATHS = (
+    *OPENAI_TEXT_PATHS,
     "/v1/messages",
     "/v1/messages/count_tokens",
 )
@@ -86,11 +90,17 @@ class Engine:
     ----------
     name : str
         Engine name shown in logs and the model list; its prefix before the first
-        hyphen is the engine type (``llama``, ``strata``, ``image``, or ``speech``).
+        hyphen is the engine type (``llama``, ``radiance``, ``pyroclast``,
+        ``strata``, ``image``, or ``speech``).
     url : str
         Base URL of the engine's HTTP API, without a trailing slash.
     session : ClientSession
         Shared client session for engine requests.
+    gpus : frozenset of str, optional
+        Logical GPU ids claimed by this engine in the arbiter. Default is
+        ``frozenset({"0"})``.
+    auth_token : str, optional
+        Internal bearer token sent to this engine when required. Empty by default.
     """
 
     # Request paths the engine serves, whether /v1/models lists its models, and
@@ -102,11 +112,19 @@ class Engine:
     name: str
     url: str
     session: ClientSession
+    gpus: frozenset[str] = field(default_factory=lambda: frozenset({"0"}), kw_only=True)
+    auth_token: str = field(default="", kw_only=True)
+
+    def _auth_headers(self) -> dict[str, str]:
+        """Return upstream authorization headers when this engine requires a bearer token."""
+        if not self.auth_token:
+            return {}
+        return {"Authorization": f"Bearer {self.auth_token}"}
 
     async def _get_json(self, path: str) -> Any:
         """GET a path and decode its JSON body, raising EngineError on failure."""
         try:
-            async with self.session.get(self.url + path) as response:
+            async with self.session.get(self.url + path, headers=self._auth_headers()) as response:
                 if response.status != 200:
                     raise EngineError(f"{self.name} {path} returned HTTP {response.status}")
                 return await response.json()
@@ -212,6 +230,72 @@ class StrataEngine(Engine):
             raise EngineError(f"{self.name} unload failed: {exc}") from exc
 
 
+class PyroclastEngine(StrataEngine):
+    """Pyroclast behind its supervisor, serving OpenAI text and vision endpoints."""
+
+    paths: ClassVar[tuple[str, ...]] = OPENAI_TEXT_PATHS
+    dashboard: ClassVar[bool] = False
+
+
+class RadianceEngine(Engine):
+    """Radiance Omni in fleet mode, loading models on demand and unloading via /admin."""
+
+    async def _fleet_models(self) -> list[dict[str, Any]]:
+        """Return model state rows from ``GET /admin/fleet``."""
+        body = await self._get_json("/admin/fleet")
+        models = body.get("models") if isinstance(body, dict) else None
+        if not isinstance(models, list):
+            raise EngineError(f"{self.name} /admin/fleet has no models list")
+        return [model for model in models if isinstance(model, dict) and "id" in model]
+
+    async def _loaded_ids(self) -> list[str]:
+        """Return ids of fleet models that are resident, parked, or loading."""
+        return [
+            str(model["id"])
+            for model in await self._fleet_models()
+            if model.get("state") not in (None, "cold", "unloaded", "failed")
+        ]
+
+    async def models(self) -> list[dict[str, Any]]:
+        """Return OpenAI model objects enriched with fleet load state when available."""
+        listed = await super().models()
+        try:
+            states = {str(m["id"]): str(m.get("state", "cold")) for m in await self._fleet_models()}
+        except EngineError:
+            return listed
+        enriched = []
+        for model in listed:
+            state = states.get(str(model["id"]))
+            if state is not None and "status" not in model:
+                if state == "resident":
+                    mapped = "loaded"
+                elif state == "cold":
+                    mapped = "unloaded"
+                else:
+                    mapped = state
+                enriched.append({**model, "status": {"value": mapped}})
+            else:
+                enriched.append(model)
+        return enriched
+
+    async def loaded(self) -> bool:
+        """Report whether any fleet model occupies GPU memory."""
+        return bool(await self._loaded_ids())
+
+    async def request_unload(self) -> None:
+        """Ask Radiance to unload every resident, parked, or loading model."""
+        for model_id in await self._loaded_ids():
+            try:
+                async with self.session.post(
+                    self.url + f"/admin/models/{model_id}/unload",
+                    json={},
+                    headers=self._auth_headers(),
+                ) as response:
+                    await response.read()
+            except (ClientError, TimeoutError) as exc:
+                raise EngineError(f"{self.name} unload of {model_id} failed: {exc}") from exc
+
+
 @dataclass
 class ImageEngine(StrataEngine):
     """stable-diffusion.cpp's sd-server, which generates images from one model.
@@ -256,68 +340,96 @@ class SpeechEngine(StrataEngine):
 
 @dataclass
 class Arbiter:
-    """Grant one engine the GPU at a time.
+    """Coordinate GPU access across engines using per-engine GPU assignments.
 
-    An engine keeps the GPU while it has requests in flight. A request for a
-    different engine blocks new requests to the current one, waits for the
-    in-flight count to reach zero, then unloads every other engine.
+    Engines whose GPU assignments are disjoint run concurrently without
+    unloading each other. When a request targets an engine whose GPUs overlap
+    with another engine, new requests to the conflicting engine wait until
+    in-flight work drains, then conflicting engines are unloaded before the
+    requested engine proceeds.
 
     Parameters
     ----------
     engines : list[Engine]
-        Every engine that shares the GPU.
+        Every engine managed by the gateway.
     """
 
     engines: list[Engine]
-    active: str | None = None
+    active_engines: set[str] = field(default_factory=set)
     recent: list[str] = field(default_factory=list)
-    inflight: int = 0
+    inflight: dict[str, int] = field(default_factory=dict)
     waiting: dict[str, int] = field(default_factory=dict)
     _cond: asyncio.Condition = field(default_factory=asyncio.Condition)
 
-    def _may_enter(self, name: str) -> bool:
-        """Decide whether a request for ``name`` may start now."""
-        if self.inflight == 0:
-            return True
-        others_waiting = any(count for other, count in self.waiting.items() if other != name)
-        return self.active == name and not others_waiting
+    @property
+    def active(self) -> str | None:
+        """Return the active engine name, comma-joined names when several run, or None."""
+        if not self.active_engines:
+            return None
+        if len(self.active_engines) == 1:
+            return next(iter(self.active_engines))
+        return ",".join(sorted(self.active_engines))
+
+    def _conflicting(self, engine: Engine) -> list[Engine]:
+        """Return other engines whose GPU assignments overlap with ``engine``."""
+        return [
+            other
+            for other in self.engines
+            if other is not engine and bool(other.gpus & engine.gpus)
+        ]
+
+    def _may_enter(self, engine: Engine) -> bool:
+        """Report whether a request for ``engine`` may start now."""
+        conflicting = self._conflicting(engine)
+        if any(self.inflight.get(other.name, 0) for other in conflicting):
+            return False
+        if self.inflight.get(engine.name, 0) and any(
+            self.waiting.get(other.name, 0) for other in conflicting
+        ):
+            return False
+        return True
 
     async def acquire(self, engine: Engine) -> None:
-        """Wait for the GPU and make ``engine`` the only one holding models.
+        """Wait for ``engine``'s GPUs and unload any conflicting engines.
 
         Raises
         ------
         EngineError
-            If another engine fails to unload; the GPU is left unassigned.
+            If a conflicting engine fails to unload; its GPUs are left unassigned.
         """
         async with self._cond:
             self.waiting[engine.name] = self.waiting.get(engine.name, 0) + 1
             try:
-                await self._cond.wait_for(lambda: self._may_enter(engine.name))
+                await self._cond.wait_for(lambda: self._may_enter(engine))
             finally:
                 # Wake requests this one was holding back, including when it was cancelled
                 self.waiting[engine.name] -= 1
                 self._cond.notify_all()
 
-            # Swap engines while holding the lock so no other request starts mid-swap
-            if self.active != engine.name:
-                self.active = None
-                for other in self.engines:
-                    if other is not engine:
-                        log.info("unloading %s before %s", other.name, engine.name)
-                        await other.unload()
-                self.active = engine.name
+            # Swap conflicting engines while holding the lock so no request starts mid-swap
+            if engine.name not in self.active_engines:
+                for other in self._conflicting(engine):
+                    self.active_engines.discard(other.name)
+                    log.info("unloading %s before %s", other.name, engine.name)
+                    await other.unload()
+                self.active_engines.add(engine.name)
 
-                # Remember the order engines held the GPU, most recent last
+                # Track the order engines used GPUs, most recent last
                 if engine.name in self.recent:
                     self.recent.remove(engine.name)
                 self.recent.append(engine.name)
-            self.inflight += 1
+            self.inflight[engine.name] = self.inflight.get(engine.name, 0) + 1
 
-    async def release(self) -> None:
-        """Finish one request and wake requests waiting for the GPU."""
+    async def release(self, engine: Engine | None = None) -> None:
+        """Finish one request for ``engine`` and wake waiting requests."""
         async with self._cond:
-            self.inflight -= 1
+            if engine is not None:
+                self.inflight[engine.name] = max(0, self.inflight.get(engine.name, 0) - 1)
+            else:
+                for name, count in self.inflight.items():
+                    if count > 0:
+                        self.inflight[name] = count - 1
+                        break
             self._cond.notify_all()
 
 
@@ -397,7 +509,14 @@ async def handle_health(request: web.Request) -> web.Response:
             engines[engine.name] = "loaded" if await engine.loaded() else "idle"
         except EngineError:
             engines[engine.name] = "offline"
-    return web.json_response({"status": "ok", "active": gateway.arbiter.active, "engines": engines})
+    return web.json_response(
+        {
+            "status": "ok",
+            "active": gateway.arbiter.active,
+            "active_engines": sorted(gateway.arbiter.active_engines),
+            "engines": engines,
+        }
+    )
 
 
 async def handle_models(request: web.Request) -> web.Response:
@@ -430,7 +549,13 @@ async def _forward(
         Engine path and query to request; the client's own path when None (the
         default).
     """
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_BY_HOP}
+    headers = {
+        k: v
+        for k, v in request.headers.items()
+        if k.lower() not in HOP_BY_HOP
+        and not (engine.auth_token and k.lower() in ("authorization", "x-api-key"))
+    }
+    headers.update(engine._auth_headers())
     response: web.StreamResponse | None = None
     try:
         async with engine.session.request(
@@ -523,7 +648,7 @@ async def handle_inference(request: web.Request) -> web.StreamResponse:
     try:
         return await _forward(request, engine, body)
     finally:
-        await gateway.arbiter.release()
+        await gateway.arbiter.release(engine)
 
 
 async def preload(gateway: Gateway, model_id: str) -> None:
@@ -556,13 +681,13 @@ async def preload(gateway: Gateway, model_id: str) -> None:
             return
         await asyncio.sleep(PRELOAD_RETRY)
 
-    if engine.paths != TEXT_PATHS:
+    if "/v1/chat/completions" not in engine.paths:
         log.warning("preload skipped: %s is not a text model", model_id)
         return
 
     # Leave the GPU to any request that arrived while engines were starting
     arbiter = gateway.arbiter
-    if arbiter.active is not None or arbiter.inflight or any(arbiter.waiting.values()):
+    if arbiter.active_engines or any(arbiter.inflight.values()) or any(arbiter.waiting.values()):
         log.info("preload of %s skipped: a request claimed the GPU first", model_id)
         return
     try:
@@ -576,7 +701,9 @@ async def preload(gateway: Gateway, model_id: str) -> None:
     log.info("preloading %s on %s", model_id, engine.name)
     started = time.monotonic()
     try:
-        async with engine.session.post(engine.url + "/v1/chat/completions", json=body) as response:
+        async with engine.session.post(
+            engine.url + "/v1/chat/completions", json=body, headers=engine._auth_headers()
+        ) as response:
             await response.read()
         if response.status == 200:
             log.info("preloaded %s in %.0f s", model_id, time.monotonic() - started)
@@ -585,7 +712,7 @@ async def preload(gateway: Gateway, model_id: str) -> None:
     except (ClientError, TimeoutError) as exc:
         log.warning("preload of %s failed: %s", model_id, exc)
     finally:
-        await arbiter.release()
+        await arbiter.release(engine)
 
 
 async def handle_dashboard(request: web.Request) -> web.StreamResponse:
@@ -672,7 +799,7 @@ async def handle_speech(request: web.Request) -> web.StreamResponse:
     try:
         return await _forward(request, engine, body, path)
     finally:
-        await gateway.arbiter.release()
+        await gateway.arbiter.release(engine)
 
 
 def build_app(engines: list[Engine], preload_model: str = "") -> web.Application:
@@ -713,6 +840,8 @@ def build_app(engines: list[Engine], preload_model: str = "") -> web.Application
 
 ENGINE_TYPES: dict[str, type[Engine]] = {
     "llama": LlamaEngine,
+    "radiance": RadianceEngine,
+    "pyroclast": PyroclastEngine,
     "strata": StrataEngine,
     "image": ImageEngine,
     "speech": SpeechEngine,
@@ -730,11 +859,17 @@ def _pairs(spec: str) -> list[tuple[str, str]]:
     return pairs
 
 
-def parse_engines(spec: str, session: ClientSession, image_models: str = "") -> list[Engine]:
+def parse_engines(
+    spec: str,
+    session: ClientSession,
+    image_models: str = "",
+    engine_gpus: str = "",
+    engine_tokens: str = "",
+) -> list[Engine]:
     """Build engines from ``name=url`` pairs separated by commas.
 
     The engine type is the name up to its first hyphen, so ``strata`` and
-    ``strata-swift`` are both Strata engines with their own containers.
+    ``strata-swift`` are Strata engines with distinct containers.
 
     Parameters
     ----------
@@ -745,12 +880,19 @@ def parse_engines(spec: str, session: ClientSession, image_models: str = "") -> 
     image_models : str, optional
         ``LOKI_IMAGE_MODELS``: each image engine's name and published model id.
         Empty by default.
+    engine_gpus : str, optional
+        ``LOKI_ENGINE_GPUS``: each engine's name and ``+``-separated GPU ids
+        (for example ``radiance=0+1,pyroclast-nemochonk=0,image-qwen=1``).
+        Engines omitted default to ``{"0"}``.
+    engine_tokens : str, optional
+        ``LOKI_ENGINE_TOKENS``: each engine's name and internal bearer token.
+        Empty by default.
 
     Raises
     ------
     ValueError
         If an entry is malformed, repeats a name, names an unknown engine type,
-        or an image engine and its model id do not pair up.
+        or auxiliary maps reference unknown engines.
 
     Examples
     --------
@@ -761,6 +903,8 @@ def parse_engines(spec: str, session: ClientSession, image_models: str = "") -> 
     ['llama']
     """
     models = dict(_pairs(image_models))
+    gpu_map = dict(_pairs(engine_gpus))
+    token_map = dict(_pairs(engine_tokens))
     engines: list[Engine] = []
     for name, url in _pairs(spec):
         kind = name.partition("-")[0]
@@ -772,17 +916,33 @@ def parse_engines(spec: str, session: ClientSession, image_models: str = "") -> 
         if any(engine.name == name for engine in engines):
             raise ValueError(f"engine {name!r} is listed twice")
 
-        # Give an image engine the model id it publishes
+        raw_gpus = gpu_map.pop(name, "0")
+        gpus = frozenset(part.strip() for part in raw_gpus.split("+") if part.strip())
+        if not gpus:
+            raise ValueError(f"engine {name!r} has an empty GPU list in LOKI_ENGINE_GPUS")
+        token = token_map.pop(name, "")
+
+        # Pass the configured model id to image engines
         if kind == "image":
             if name not in models:
                 raise ValueError(f"image engine {name!r} has no model id in LOKI_IMAGE_MODELS")
-            engines.append(ImageEngine(name, url.rstrip("/"), session, models.pop(name)))
+            engines.append(
+                ImageEngine(
+                    name, url.rstrip("/"), session, models.pop(name), gpus=gpus, auth_token=token
+                )
+            )
         else:
-            engines.append(ENGINE_TYPES[kind](name, url.rstrip("/"), session))
+            engines.append(
+                ENGINE_TYPES[kind](name, url.rstrip("/"), session, gpus=gpus, auth_token=token)
+            )
     if not engines:
         raise ValueError("no engines configured")
     if models:
         raise ValueError(f"LOKI_IMAGE_MODELS names unknown engines: {', '.join(models)}")
+    if gpu_map:
+        raise ValueError(f"LOKI_ENGINE_GPUS names unknown engines: {', '.join(gpu_map)}")
+    if token_map:
+        raise ValueError(f"LOKI_ENGINE_TOKENS names unknown engines: {', '.join(token_map)}")
     return engines
 
 
@@ -791,11 +951,16 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     spec = os.environ.get("LOKI_ENGINES", "")
     image_models = os.environ.get("LOKI_IMAGE_MODELS", "")
+    engine_gpus = os.environ.get("LOKI_ENGINE_GPUS", "")
+    engine_tokens = os.environ.get("LOKI_ENGINE_TOKENS", "")
     preload_model = os.environ.get("LOKI_PRELOAD", "")
 
     async def factory() -> web.Application:
         session = ClientSession(timeout=ClientTimeout(total=None, sock_connect=10))
-        app = build_app(parse_engines(spec, session, image_models), preload_model)
+        app = build_app(
+            parse_engines(spec, session, image_models, engine_gpus, engine_tokens),
+            preload_model,
+        )
 
         async def close_session(_: web.Application) -> None:
             await session.close()

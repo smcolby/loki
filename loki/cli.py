@@ -15,6 +15,8 @@ from loki.config import (
     build_caddyfile,
     build_engines_compose,
     build_env_file,
+    build_llama_env_file,
+    build_radiance_config,
     caddyfile_path,
     engines_compose_path,
     env_file_path,
@@ -22,9 +24,14 @@ from loki.config import (
     gateway_tag,
     image_names,
     kiwix_dir,
+    llama_env_path,
     load_config,
     loki_root,
     models_preset_path,
+    pyroclast_dir,
+    pyroclast_tag,
+    radiance_api_key,
+    radiance_config_path,
     speech_dir,
     speech_tag,
 )
@@ -45,7 +52,7 @@ from loki.system import (
     upgrade_packages,
 )
 
-BUILT_SERVICES = ("gateway", "llama", "strata", "image", "speech")
+BUILT_SERVICES = ("gateway", "llama", "pyroclast", "strata", "image", "speech")
 
 
 def _require_tool(name: str) -> None:
@@ -85,17 +92,27 @@ def _compose(*args: str) -> list[str]:
 
 def _images(config: LokiConfig) -> dict[str, str]:
     """Return the image each locally built service runs, keyed by service name."""
-    return image_names(config, gateway_tag(gateway_dir()), speech_tag(speech_dir()))
+    return image_names(
+        config,
+        gateway_tag(gateway_dir()),
+        speech_tag(speech_dir()),
+        pyroclast_tag(pyroclast_dir()),
+    )
 
 
 def _build_targets(config: LokiConfig) -> dict[str, str]:
     """Return the Compose service that builds each locally built image the stack needs.
 
-    Every Strata engine runs one image and every image engine another, so the
-    first engine's service of each kind builds it. The speech engine is one service.
+    Every Pyroclast, Strata, or image engine runs one image per engine family, so
+    the first engine's service of each kind builds it. The speech engine is one
+    service.
     """
     targets = {"gateway": "gateway", "llama": "llama"}
-    for key, services in (("strata", config.strata.services()), ("image", config.image.services())):
+    for key, services in (
+        ("pyroclast", config.pyroclast.services()),
+        ("strata", config.strata.services()),
+        ("image", config.image.services()),
+    ):
         if services:
             targets[key] = next(iter(services))
     if config.speech.enabled:
@@ -174,8 +191,12 @@ def _write_generated_files(config: LokiConfig) -> bool:
             (speech.data_dir / name).mkdir(parents=True, exist_ok=True)
 
     images = _images(config)
+    rad_key = radiance_api_key() if config.radiance.services() else ""
     caddyfile_path().write_text(build_caddyfile(config.url))
-    env_file_path().write_text(build_env_file(config, images))
+    env_file_path().write_text(build_env_file(config, images, rad_key))
+    llama_env_path().write_text(build_llama_env_file(config))
+    if config.radiance.services():
+        radiance_config_path().write_text(build_radiance_config(config))
     engines_compose_path().write_text(build_engines_compose(config, images, loki_root()))
 
     # Collect every model preset under the models directory
@@ -567,9 +588,14 @@ def status() -> None:
     if isinstance(health, dict):
         engines = health.get("engines")
         if isinstance(engines, dict):
-            active = health.get("active")
+            active_list = health.get("active_engines")
+            if isinstance(active_list, list):
+                active_set = {str(item) for item in active_list}
+            else:
+                active = health.get("active")
+                active_set = {str(active)} if active else set()
             for name, state in engines.items():
-                marker = " (holds the GPU)" if name == active else ""
+                marker = " (holds the GPU)" if name in active_set else ""
                 click.echo(f"    engine {name}: {state}{marker}")
         for model_id, (engine, state) in _model_states(config.ports.api).items():
             click.echo(f"    {model_id} [{engine}]: {state}")

@@ -278,3 +278,29 @@ def test_status_checks_each_strata_container(mocker, sample_config, add_strata_e
 
     assert "loki-strata-qwen: NOT FOUND" in result.output
     assert "loki-strata-swift: NOT FOUND" in result.output
+
+
+def test_status_marks_multiple_active_engines(mocker, sample_config):
+    """The status command marks every active engine when disjoint GPUs run concurrently."""
+    mocker.patch("loki.cli.load_config", return_value=sample_config)
+    health = {
+        "status": "ok",
+        "active": "image-qwen,pyroclast-nemochonk",
+        "active_engines": ["image-qwen", "pyroclast-nemochonk"],
+        "engines": {
+            "pyroclast-nemochonk": "loaded",
+            "image-qwen": "loaded",
+            "radiance": "idle",
+        },
+    }
+    _get_by_url(
+        mocker,
+        {"/health": _response(mocker, 200, health), "/v1/models": _response(mocker, 200, {})},
+    )
+    _mock_subprocess_not_found(mocker)
+
+    result = CliRunner().invoke(cli, ["status"])
+
+    assert "engine pyroclast-nemochonk: loaded (holds the GPU)" in result.output
+    assert "engine image-qwen: loaded (holds the GPU)" in result.output
+    assert "engine radiance: idle\n" in result.output

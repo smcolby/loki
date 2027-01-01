@@ -213,6 +213,8 @@ __marimo__/
 /config.yaml
 Caddyfile
 .env
+llama.env
+radiance.yaml
 models.ini
 compose.engines.yaml
 

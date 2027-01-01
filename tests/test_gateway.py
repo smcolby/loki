@@ -472,6 +472,7 @@ async def test_health_reports_engine_states(client):
     assert body == {
         "status": "ok",
         "active": "llama",
+        "active_engines": ["llama"],
         "engines": {"llama": "loaded", "strata": "idle"},
     }
 
@@ -545,7 +546,7 @@ async def test_preload_unloads_other_engines_and_generates_one_token(
     assert strata.calls == ["chat:flash"]
     assert strata.bodies[0]["max_tokens"] == 1
     assert gateway.arbiter.active == "strata"
-    assert gateway.arbiter.inflight == 0
+    assert sum(gateway.arbiter.inflight.values()) == 0
 
 
 async def test_preload_waits_for_the_engine_to_list_the_model(make_gateway, fast_preload):
@@ -575,7 +576,7 @@ async def test_preload_gives_up_on_a_model_no_engine_serves(make_gateway, llama,
 async def test_preload_leaves_the_gpu_to_an_earlier_request(make_gateway, llama, strata):
     """A request that claimed the GPU before the preload keeps its model loaded."""
     gateway = await make_gateway(llama=llama, strata=strata)
-    gateway.arbiter.active = "llama"
+    gateway.arbiter.active_engines.add("llama")
 
     await gw.preload(gateway, "flash")
 
@@ -867,3 +868,225 @@ async def test_other_narration_requests_leave_the_gpu_alone(make_client, llama, 
     assert response.status in (200, 201)
     assert speech.calls == [call]
     assert llama.loaded == {"qwen"}
+
+
+@dataclass
+class FakeRadianceEngine:
+    """In-memory stand-in for Radiance Omni's fleet and auth-protected endpoints."""
+
+    models: list[str]
+    expected_bearer: str = ""
+    loaded: set[str] = field(default_factory=set)
+    calls: list[str] = field(default_factory=list)
+    seen_headers: list[dict[str, str]] = field(default_factory=list)
+    stick: bool = False
+
+    def app(self) -> web.Application:
+        """Build the aiohttp app serving Radiance OpenAI, Anthropic, and admin routes."""
+        app = web.Application()
+        app.router.add_get("/v1/models", self.list_models)
+        app.router.add_get("/admin/fleet", self.fleet)
+        app.router.add_post("/admin/models/{model_id}/unload", self.unload_model)
+        app.router.add_post("/v1/chat/completions", self.chat)
+        app.router.add_post("/v1/messages", self.messages)
+        return app
+
+    def _authorized(self, request: web.Request) -> bool:
+        """Verify bearer token when configured, rejecting conflicting x-api-key headers."""
+        if not self.expected_bearer:
+            return True
+        if "x-api-key" in request.headers:
+            return False
+        return request.headers.get("Authorization") == f"Bearer {self.expected_bearer}"
+
+    async def list_models(self, request: web.Request) -> web.Response:
+        """Return OpenAI model ids without status objects, matching Radiance."""
+        if not self._authorized(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        data = [{"id": m, "object": "model"} for m in self.models]
+        return web.json_response({"object": "list", "data": data})
+
+    async def fleet(self, request: web.Request) -> web.Response:
+        """Return Radiance fleet model state rows."""
+        if not self._authorized(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        rows = [{"id": m, "state": "resident" if m in self.loaded else "cold"} for m in self.models]
+        return web.json_response({"models": rows})
+
+    async def unload_model(self, request: web.Request) -> web.Response:
+        """Unload one Radiance fleet model by id."""
+        if not self._authorized(request):
+            return web.json_response({"error": "forbidden"}, status=403)
+        model_id = request.match_info["model_id"]
+        self.calls.append(f"unload:{model_id}")
+        if not self.stick:
+            self.loaded.discard(model_id)
+        return web.json_response({"status": "unloaded", "id": model_id})
+
+    async def chat(self, request: web.Request) -> web.Response:
+        """Load the model and answer an OpenAI chat request."""
+        if not self._authorized(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        body = await request.json()
+        self.seen_headers.append(dict(request.headers))
+        self.calls.append(f"chat:{body['model']}")
+        self.loaded.add(body["model"])
+        return web.json_response({"id": "rad-chat", "model": body["model"]})
+
+    async def messages(self, request: web.Request) -> web.Response:
+        """Load the model and answer an Anthropic messages request."""
+        if not self._authorized(request):
+            return web.json_response({"error": "unauthorized"}, status=401)
+        body = await request.json()
+        self.seen_headers.append(dict(request.headers))
+        self.calls.append(f"messages:{body['model']}")
+        self.loaded.add(body["model"])
+        return web.json_response({"id": "rad-msg", "model": body["model"]})
+
+
+async def test_disjoint_gpu_engines_run_concurrently_without_unloading(
+    aiohttp_client, aiohttp_server
+):
+    """Engines on disjoint GPUs stay loaded and active at the same time."""
+    pyro = FakeEngine(["nemochonk"])
+    image = FakeEngine(["qwen-image"])
+    session = ClientSession()
+    pyro_url = (await aiohttp_server(pyro.app())).make_url("")
+    image_url = (await aiohttp_server(image.app())).make_url("")
+    engines = gw.parse_engines(
+        f"pyroclast-nemochonk={pyro_url},image-qwen={image_url}",
+        session,
+        image_models="image-qwen=qwen-image",
+        engine_gpus="pyroclast-nemochonk=0,image-qwen=1",
+    )
+    client = await aiohttp_client(gw.build_app(engines))
+
+    await _complete(client, "nemochonk")
+    img_resp = await client.post("/v1/images/generations", json=_generate("qwen-image"))
+    health = await (await client.get("/health")).json()
+    await session.close()
+
+    assert img_resp.status == 200
+    assert pyro.calls == ["chat:nemochonk"]
+    assert image.calls == ["generate:qwen-image"]
+    assert pyro.loaded == {"nemochonk"}
+    assert image.loaded == {"qwen-image"}
+    assert health["active_engines"] == ["image-qwen", "pyroclast-nemochonk"]
+
+
+async def test_dual_gpu_radiance_unloads_both_single_gpu_engines_and_reverses_cleanly(
+    aiohttp_client, aiohttp_server
+):
+    """A 2-GPU engine unloads single-GPU engines on GPUs 0 and 1, and vice versa."""
+    pyro = FakeEngine(["nemochonk"])
+    image = FakeEngine(["qwen-image"])
+    radiance = FakeRadianceEngine(["glimmer-sq", "glimmer-iq6"], expected_bearer="secret-key")
+    session = ClientSession()
+    pyro_url = (await aiohttp_server(pyro.app())).make_url("")
+    image_url = (await aiohttp_server(image.app())).make_url("")
+    rad_url = (await aiohttp_server(radiance.app())).make_url("")
+    engines = gw.parse_engines(
+        f"radiance={rad_url},pyroclast-nemochonk={pyro_url},image-qwen={image_url}",
+        session,
+        image_models="image-qwen=qwen-image",
+        engine_gpus="radiance=0+1,pyroclast-nemochonk=0,image-qwen=1",
+        engine_tokens="radiance=secret-key",
+    )
+    client = await aiohttp_client(gw.build_app(engines))
+
+    await _complete(client, "nemochonk")
+    await client.post("/v1/images/generations", json=_generate("qwen-image"))
+    rad_resp = await client.post(
+        "/v1/chat/completions",
+        json=_chat("glimmer-sq"),
+        headers={"Authorization": "Bearer client-dummy"},
+    )
+    assert rad_resp.status == 200
+    assert pyro.loaded == set()
+    assert image.loaded == set()
+    assert radiance.loaded == {"glimmer-sq"}
+
+    back = await client.post("/v1/chat/completions", json=_chat("nemochonk"))
+    await session.close()
+
+    assert back.status == 200
+    assert radiance.calls == ["chat:glimmer-sq", "unload:glimmer-sq"]
+    assert radiance.loaded == set()
+    assert pyro.loaded == {"nemochonk"}
+
+
+async def test_radiance_enriches_model_states_and_strips_client_auth_on_anthropic_messages(
+    aiohttp_client, aiohttp_server
+):
+    """Radiance maps fleet states in /v1/models and replaces client auth headers on /v1/messages."""
+    radiance = FakeRadianceEngine(["glimmer-sq", "glimmer-iq6"], expected_bearer="rad-token")
+    session = ClientSession()
+    rad_url = (await aiohttp_server(radiance.app())).make_url("")
+    engines = gw.parse_engines(
+        f"radiance={rad_url}",
+        session,
+        engine_gpus="radiance=0+1",
+        engine_tokens="radiance=rad-token",
+    )
+    client = await aiohttp_client(gw.build_app(engines))
+
+    msg_resp = await client.post(
+        "/v1/messages",
+        json={"model": "glimmer-iq6", "messages": [{"role": "user", "content": "hi"}]},
+        headers={"x-api-key": "dummy-anthropic-key", "Authorization": "Bearer dummy"},
+    )
+    listing = await (await client.get("/v1/models")).json()
+    await session.close()
+
+    assert msg_resp.status == 200
+    assert radiance.calls == ["messages:glimmer-iq6"]
+    assert radiance.seen_headers[0]["Authorization"] == "Bearer rad-token"
+    assert "x-api-key" not in radiance.seen_headers[0]
+    statuses = {row["id"]: row["status"]["value"] for row in listing["data"]}
+    assert statuses == {"glimmer-sq": "unloaded", "glimmer-iq6": "loaded"}
+
+
+async def test_pyroclast_rejects_anthropic_messages_and_supports_preload(
+    aiohttp_client, aiohttp_server, fast_preload
+):
+    """Pyroclast serves OpenAI paths and preload, rejecting Anthropic /v1/messages with HTTP 400."""
+    pyro = FakeEngine(["nemochonk"])
+    session = ClientSession()
+    pyro_url = (await aiohttp_server(pyro.app())).make_url("")
+    engines = gw.parse_engines(
+        f"pyroclast-nemochonk={pyro_url}", session, engine_gpus="pyroclast-nemochonk=0"
+    )
+    gateway = gw.Gateway(engines)
+
+    await gw.preload(gateway, "nemochonk")
+    client = await aiohttp_client(gw.build_app(engines))
+    anthropic_resp = await client.post(
+        "/v1/messages",
+        json={"model": "nemochonk", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    await session.close()
+
+    assert pyro.calls == ["chat:nemochonk"]
+    assert anthropic_resp.status == 400
+    assert "does not serve /v1/messages" in (await anthropic_resp.json())["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    ("engine_gpus", "engine_tokens", "message"),
+    [
+        ("unknown=0", "", "LOKI_ENGINE_GPUS names unknown engines: unknown"),
+        ("llama=+", "", "empty GPU list"),
+        ("", "unknown=tok", "LOKI_ENGINE_TOKENS names unknown engines: unknown"),
+    ],
+    ids=["unknown-gpu-engine", "empty-gpu-list", "unknown-token-engine"],
+)
+async def test_parse_engines_validates_gpu_and_token_maps(engine_gpus, engine_tokens, message):
+    """Invalid LOKI_ENGINE_GPUS or LOKI_ENGINE_TOKENS entries raise ValueError."""
+    async with ClientSession() as session:
+        with pytest.raises(ValueError, match=message):
+            gw.parse_engines(
+                "llama=http://llama:8080",
+                session,
+                engine_gpus=engine_gpus,
+                engine_tokens=engine_tokens,
+            )
