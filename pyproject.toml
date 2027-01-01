@@ -63,12 +63,12 @@ convention = "numpy"
 
 [tool.pytest.ini_options]
 # Container entry scripts are standalone modules, not part of the loki package
-pythonpath = ["gateway", "strata", "image", "speech", "tools"]
+pythonpath = ["gateway", "strata", "image", "speech", "pyroclast", "tools"]
 asyncio_mode = "auto"
 
 [tool.pyright]
 pythonVersion = "3.11"
 typeCheckingMode = "standard"
-include = ["loki", "tools", "gateway", "strata", "image", "speech"]
+include = ["loki", "tools", "gateway", "strata", "image", "speech", "pyroclast"]
 venvPath = "."
 venv = ".venv"

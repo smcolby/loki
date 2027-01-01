@@ -14,12 +14,17 @@ from loki.config import (
     LlamaConfig,
     LokiConfig,
     PortsConfig,
+    PyroclastConfig,
+    PyroclastEngineConfig,
+    RadianceConfig,
     SpeechConfig,
     StrataConfig,
     TtsConfig,
     build_caddyfile,
     build_engines_compose,
     build_env_file,
+    build_llama_env_file,
+    build_radiance_config,
     caddyfile_path,
     device_groups,
     engines_compose_path,
@@ -27,8 +32,12 @@ from loki.config import (
     gateway_tag,
     image_names,
     kiwix_dir,
+    llama_env_path,
     load_config,
     models_preset_path,
+    pyroclast_tag,
+    radiance_api_key,
+    radiance_config_path,
     speech_tag,
 )
 
@@ -259,6 +268,7 @@ def test_ports_config_full_override():
 
 IMAGES = {
     "llama": "loki-llama:x",
+    "pyroclast": "loki-pyroclast:p",
     "strata": "loki-strata:y",
     "image": "loki-image:w",
     "speech": "loki-speech:v",
@@ -301,10 +311,58 @@ def test_build_env_file_contains_llama_build_settings(tmp_path):
     assert "LLAMA_IMAGE=loki-llama:x" in lines
     assert f"LLAMA_MODELS_DIR={tmp_path}" in lines
     assert "LLAMA_CPP_REF=deadbeef" in lines
+    assert "RDNA_BOOSTS_REF=" in lines
     assert "LLAMA_GPU_TARGETS=gfx1201" in lines
     assert "LLAMA_MAX_LOADED=2" in lines
     assert "LLAMA_ROCM_VERSION=7.2.4" in lines
     assert "GATEWAY_IMAGE=loki-gateway:z" in lines
+
+
+def test_build_env_file_includes_rdna_boosts_ref():
+    """build_env_file passes RDNA_BOOSTS_REF when configured."""
+    llama = LlamaConfig(ref="96585a55b40f7262", rdna_boosts_ref="07868150fafbaf20")
+
+    lines = build_env_file(LokiConfig(llama=llama), IMAGES).splitlines()
+
+    assert "LLAMA_CPP_REF=96585a55b40f7262" in lines
+    assert "RDNA_BOOSTS_REF=07868150fafbaf20" in lines
+
+
+def test_build_llama_env_file_renders_entries():
+    """build_llama_env_file writes each llama container env entry after the header."""
+    llama = LlamaConfig(
+        env={
+            "ROCR_VISIBLE_DEVICES": "GPU-1,GPU-2",
+            "MOE_HOST_POOL_RAM_PCT": "55",
+        }
+    )
+
+    lines = build_llama_env_file(LokiConfig(llama=llama)).splitlines()
+
+    assert lines[0].startswith("# Generated")
+    assert lines[1:] == [
+        "ROCR_VISIBLE_DEVICES=GPU-1,GPU-2",
+        "MOE_HOST_POOL_RAM_PCT=55",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"1BAD": "x"}, "shell identifier"),
+        ({"BAD-KEY": "x"}, "shell identifier"),
+        ({"GOOD": "a\nb"}, "single line"),
+    ],
+    ids=["leading-digit", "hyphen-key", "multiline-value"],
+)
+def test_env_rejects_malformed_entries(env, message):
+    """Malformed environment entries fail validation before writing generated files."""
+    with pytest.raises(ValidationError, match=message):
+        LlamaConfig(env=env)
+    with pytest.raises(ValidationError, match=message):
+        ImageConfig(env=env)
+    with pytest.raises(ValidationError, match=message):
+        SpeechConfig(env=env)
 
 
 def test_build_env_file_without_engines_routes_only_llama():
@@ -390,6 +448,27 @@ def test_build_engines_compose_runs_image_engines_with_their_args(tmp_path):
     assert qwen["command"] == ["--diffusion-model", "/m/q.gguf", "--steps", "20"]
     assert qwen["volumes"] == [f"{tmp_path}:{tmp_path}:ro"]
     assert qwen["devices"] == ["/dev/kfd", "/dev/dri"]
+    assert "environment" not in qwen
+
+
+def test_build_engines_compose_passes_env_to_image_and_speech(tmp_path):
+    """Configured env entries reach image and speech container definitions."""
+    image = ImageConfig(
+        engines={"qwen": QWEN_IMAGE},
+        models_dir=tmp_path,
+        env={"ROCR_VISIBLE_DEVICES": "GPU-fast"},
+    )
+    speech = SpeechConfig(
+        enabled=True,
+        data_dir=tmp_path / "breeze",
+        env={"ROCR_VISIBLE_DEVICES": "GPU-fast"},
+    )
+
+    text = build_engines_compose(LokiConfig(image=image, speech=speech), IMAGES, tmp_path)
+    services = yaml.safe_load(text)["services"]
+
+    assert services["image-qwen"]["environment"] == ["ROCR_VISIBLE_DEVICES=GPU-fast"]
+    assert "ROCR_VISIBLE_DEVICES=GPU-fast" in services["speech-breeze"]["environment"]
 
 
 def test_build_engines_compose_runs_kokoro_on_the_cpu(tmp_path):
@@ -470,18 +549,39 @@ def test_image_names_carry_every_build_input():
     """Image tags name the GPU target, ROCm version, and commit, so a change names a new image."""
     config = LokiConfig(
         llama=LlamaConfig(ref="aaa", gpu_targets="gfx1201", rocm_version="7.2.4"),
+        pyroclast=PyroclastConfig(
+            ref="eeeeeeeeeeeeffff", gpu_targets="gfx1100", rocm_version="7.2.4"
+        ),
         strata=StrataConfig(ref="bbb", gpu_targets="gfx1100", rocm_version="7.10.0a1"),
         image=ImageConfig(ref="ccc", gpu_targets="gfx1030", rocm_version="7.2.3"),
         speech=SpeechConfig(ref="ddddddddddddeeee", rocm_version="7.2.4", torch_version="2.9.1"),
     )
 
-    assert image_names(config, "0123abcd", "feed12345678") == {
+    assert image_names(config, "0123abcd", "feed12345678", "cafe98765432") == {
         "llama": "loki-llama:gfx1201-rocm7.2.4-aaa",
+        "pyroclast": "loki-pyroclast:gfx1100-rocm7.2.4-eeeeeeeeeeee-cafe98765432",
         "strata": "loki-strata:gfx1100-rocm7.10.0a1-bbb",
         "image": "loki-image:gfx1030-rocm7.2.3-ccc",
         "speech": "loki-speech:rocm7.2.4-torch2.9.1-dddddddddddd-feed12345678",
         "gateway": "loki-gateway:0123abcd",
     }
+
+
+def test_image_names_truncate_llama_and_rdna_boosts_refs():
+    """When rdna_boosts_ref is present, the llama tag includes 12 hex digits of each commit."""
+    config = LokiConfig(
+        llama=LlamaConfig(
+            ref="96585a55b40f7262bffabb0093e13ed3de24f4e7",
+            rdna_boosts_ref="07868150fafbaf200a1c27c53534810ea3b32b5b",
+            gpu_targets="gfx1100",
+            rocm_version="7.2.4",
+        )
+    )
+
+    assert (
+        image_names(config, "0123abcd")["llama"]
+        == "loki-llama:gfx1100-rocm7.2.4-96585a55b40f-07868150fafb"
+    )
 
 
 def test_gateway_tag_tracks_source_contents(gateway_sources):
@@ -623,7 +723,155 @@ def test_env_file_path_is_under_loki_root(monkeypatch, tmp_path):
     assert env_file_path() == tmp_path / ".env"
 
 
+def test_llama_env_path_is_under_loki_root(monkeypatch, tmp_path):
+    """llama_env_path returns llama.env inside the LOKI_ROOT directory."""
+    monkeypatch.setenv("LOKI_ROOT", str(tmp_path))
+    assert llama_env_path() == tmp_path / "llama.env"
+
+
 def test_engines_compose_path_is_under_loki_root(monkeypatch, tmp_path):
     """engines_compose_path returns the generated Compose file inside LOKI_ROOT."""
     monkeypatch.setenv("LOKI_ROOT", str(tmp_path))
     assert engines_compose_path() == tmp_path / "compose.engines.yaml"
+
+
+def test_radiance_config_path_is_under_loki_root(monkeypatch, tmp_path):
+    """radiance_config_path returns radiance.yaml inside LOKI_ROOT."""
+    monkeypatch.setenv("LOKI_ROOT", str(tmp_path))
+    assert radiance_config_path() == tmp_path / "radiance.yaml"
+
+
+def test_build_radiance_config_defaults_to_lazy_unload_and_api_key_env():
+    """build_radiance_config writes server api-key-env and defaults models to lazy full unload."""
+    rad = RadianceConfig(
+        enabled=True,
+        gpu_headroom_mib=1024,
+        host_mib=32768,
+        models={
+            "glimmer-sq": {"model": "/models/sq.omni", "tp": 2, "control-vector": "disabled"},
+            "glimmer-iq6": {"model": "/models/iq6.rad", "preload": True},
+        },
+    )
+
+    rendered = yaml.safe_load(build_radiance_config(LokiConfig(radiance=rad)))
+
+    assert rendered["server"] == {
+        "host": ".".join(("0", "0", "0", "0")),
+        "port": 8080,
+        "api-key-env": "RADIANCE_API_KEY",
+    }
+    assert rendered["memory"] == {"gpu-headroom-mib": 1024, "host-mib": 32768}
+    assert rendered["models"]["glimmer-sq"]["preload"] is False
+    assert rendered["models"]["glimmer-sq"]["park"] == "unload"
+    assert rendered["models"]["glimmer-iq6"]["preload"] is True
+
+
+def test_build_env_file_emits_gpu_assignments_and_radiance_tokens():
+    """build_env_file writes per-engine GPU sets and internal Radiance bearer token."""
+    config = LokiConfig(
+        llama=LlamaConfig(gpus=["0", "1"]),
+        radiance=RadianceConfig(
+            enabled=True,
+            models={"glimmer": {"model": "/m/g.omni"}},
+            gpus=["0", "1"],
+        ),
+        pyroclast=PyroclastConfig(
+            engines={"nemochonk": PyroclastEngineConfig(model="nemochonk-mxfp4")},
+            gpus=["0"],
+        ),
+        image=ImageConfig(engines={"qwen": QWEN_IMAGE}, gpus=["1"]),
+        speech=SpeechConfig(enabled=True, gpus=["1"]),
+    )
+
+    lines = build_env_file(config, IMAGES, radiance_key="abc123").splitlines()
+
+    assert (
+        "LOKI_ENGINE_GPUS=llama=0+1,radiance=0+1,pyroclast-nemochonk=0,image-qwen=1,speech-breeze=1"
+    ) in lines
+    assert "LOKI_ENGINE_TOKENS=radiance=abc123" in lines
+    assert "RADIANCE_API_KEY=abc123" in lines
+
+
+def test_build_engines_compose_adds_radiance_and_pyroclast_services(tmp_path):
+    """build_engines_compose configures radiance and pyroclast-* containers with mounts and env."""
+    config = LokiConfig(
+        radiance=RadianceConfig(
+            enabled=True,
+            image="ghcr.io/rkcth/radiance-omni:latest",
+            models_dir=tmp_path / "radiance",
+            models={"glimmer": {"model": "/m/g.omni"}},
+            env={"ROCR_VISIBLE_DEVICES": "GPU-0,GPU-1"},
+            gpus=["0", "1"],
+        ),
+        pyroclast=PyroclastConfig(
+            models_dir=tmp_path / "llms",
+            engines={
+                "nemochonk": PyroclastEngineConfig(
+                    model="nemochonk-mxfp4",
+                    args=["--model", "/m/n.gguf", "--slots", "3"],
+                )
+            },
+            env={"ROCR_VISIBLE_DEVICES": "GPU-0"},
+            gpus=["0"],
+        ),
+    )
+
+    services = yaml.safe_load(build_engines_compose(config, IMAGES, tmp_path / "root"))["services"]
+
+    assert set(services) == {"radiance", "pyroclast-nemochonk"}
+    rad = services["radiance"]
+    assert rad["image"] == "ghcr.io/rkcth/radiance-omni:latest"
+    assert rad["container_name"] == "loki-radiance"
+    assert rad["command"] == ["--config", "/etc/radiance.yaml"]
+    assert rad["volumes"] == [
+        f"{tmp_path / 'radiance'}:{tmp_path / 'radiance'}:ro",
+        {
+            "type": "bind",
+            "source": str(tmp_path / "root" / "radiance.yaml"),
+            "target": "/etc/radiance.yaml",
+            "read_only": True,
+            "bind": {"create_host_path": False},
+        },
+    ]
+    assert "RADIANCE_API_KEY=${RADIANCE_API_KEY}" in rad["environment"]
+    assert "ROCR_VISIBLE_DEVICES=GPU-0,GPU-1" in rad["environment"]
+
+    pyro = services["pyroclast-nemochonk"]
+    assert pyro["image"] == "loki-pyroclast:p"
+    assert pyro["container_name"] == "loki-pyroclast-nemochonk"
+    assert pyro["command"] == ["--model", "/m/n.gguf", "--slots", "3"]
+    assert "PYROCLAST_MODEL_ID=nemochonk-mxfp4" in pyro["environment"]
+    assert "ROCR_VISIBLE_DEVICES=GPU-0" in pyro["environment"]
+
+
+def test_radiance_api_key_reuses_existing_env_value_and_generates_when_absent(tmp_path):
+    """radiance_api_key preserves an existing .env key and generates a hex token otherwise."""
+    env_path = tmp_path / ".env"
+
+    generated = radiance_api_key(env_path)
+    assert len(generated) == 48
+
+    env_path.write_text("CADDY_PORT=80\nRADIANCE_API_KEY=existing-token-value\n")
+    assert radiance_api_key(env_path) == "existing-token-value"
+
+
+def test_pyroclast_tag_tracks_every_build_input(pyroclast_sources):
+    """The Pyroclast tag changes when Dockerfile, supervisor, or requirements change."""
+    first = pyroclast_tag(pyroclast_sources)
+    assert len(first) == 12
+
+    for name in ("Dockerfile", "pyroclast_supervisor.py", "requirements.txt"):
+        path = pyroclast_sources / name
+        original = path.read_text()
+        path.write_text("changed\n")
+        assert pyroclast_tag(pyroclast_sources) != first, name
+        path.write_text(original)
+
+
+@pytest.mark.parametrize("gpus", [[], ["gpu 0"], ["0+1"]], ids=["empty", "space", "plus"])
+def test_gpus_rejects_empty_or_malformed_ids(gpus):
+    """GPU id lists must be non-empty alphanumeric identifiers."""
+    with pytest.raises(ValidationError):
+        PyroclastConfig(gpus=gpus)
+    with pytest.raises(ValidationError):
+        RadianceConfig(gpus=gpus)

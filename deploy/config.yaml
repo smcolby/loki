@@ -1,55 +1,114 @@
-# The local hostname used to reach the server from other devices on your network.
-# Use the .local TLD to enable mDNS resolution without any router configuration.
-# See the README for setup instructions on Linux and macOS.
+# Reference dual RX 7900 XTX (48 GB VRAM, 64 GB RAM) deployment.
+# Replace /home/you and GPU UUIDs (rocm-smi --showuniqueid) for your host.
 url: loki.local
 
-# Host ports exposed by the Docker Compose services.
-# Change these if the defaults conflict with other services on your machine.
 ports:
-  caddy: 80      # Port for the Caddy reverse proxy (Open WebUI).
-  kiwix: 8080    # Port for the Kiwix offline knowledge server.
-  api: 8090      # Port for the OpenAI/Anthropic-compatible model API (all engines).
+  caddy: 80
+  kiwix: 8080
+  api: 8090
 
-# llama-server runs in a container built for one AMD GPU from a pinned llama.cpp commit.
+# llama-server stays available for optional GGUF presets; idle when no */preset.ini exists.
 llama:
-  # Each subdirectory holding a preset.ini is served as one model (see README).
   models_dir: ~/.llms
-  ref: b4db4ebf88c515e9d525c4065748741e0912e829  # llama.cpp commit to build (b13489)
-  gpu_targets: gfx1100   # AMD GPU architecture (rocminfo | grep gfx)
-  rocm_version: 7.2.4    # ROCm build toolchain and bundled runtime
-  max_loaded: 1          # Models kept in VRAM at once; least recently used is unloaded
-  # Options every model gets unless its preset.ini overrides them
-  # (llama-server long option names without the leading dashes).
+  ref: 96585a55b40f7262bffabb0093e13ed3de24f4e7
+  rdna_boosts_ref: 07868150fafbaf200a1c27c53534810ea3b32b5b
+  gpu_targets: gfx1100
+  rocm_version: 7.2.4
+  max_loaded: 1
+  gpus: ["0", "1"]
+  env:
+    ROCR_VISIBLE_DEVICES: "GPU-775e3b1e0ebc3176,GPU-9aaaf506236776a5"
+    MOE_HOST_POOL_RAM_PCT: "55"
+    MOE_HOST_POOL_FRAC: "80"
+    MOE_EXPERT_CACHE_MIB: "0"
+    GGML_CUDA_AR_ALLOW_NON_RDNA4: "1"
   defaults:
-    n-gpu-layers: 99     # Keep every layer on the GPU
-    fit: "off"           # Fail loudly instead of shrinking context or layers to fit
+    n-gpu-layers: 99
+    fit: "off"
     flash-attn: "on"
-    cache-type-k: q8_0   # 8-bit KV cache, matching Strata's int8 KV
+    cache-type-k: q8_0
     cache-type-v: q8_0
-    parallel: 2          # Two request slots that share one KV pool
-    kv-unified: true     # Any slot can use the full context
-    cache-ram: 8192      # MiB of host RAM for reusable prompt prefixes
+    parallel: 3
+    kv-unified: true
+    cache-ram: 16384
+    cache-idle-slots: true
     ctx-checkpoints: 32
+    split-mode: tensor
+    tensor-split: "1,1"
 
-# Strata runs one model (Qwen3.8-Flash-Next) behind the same API. Only one engine
-# holds the GPU at a time: the gateway unloads the other before switching.
-strata:
-  # Engine name -> engine config in data_dir; each runs as Compose service strata-<name>
+# Radiance Omni serves Muse Glimmer 1.5 30B across both GPUs (tp=2 exact) with OpenAI and
+# Anthropic /v1/messages endpoints; models load on demand and unload cleanly on gateway swaps.
+radiance:
+  enabled: true
+  image: ghcr.io/rkcth/radiance-omni:latest
+  models_dir: ~/.llms/radiance
+  gpu_headroom_mib: 1024
+  gpus: ["0", "1"]
+  env:
+    ROCR_VISIBLE_DEVICES: "GPU-775e3b1e0ebc3176,GPU-9aaaf506236776a5"
+  models:
+    muse-glimmer-1.5-30b-superquant:
+      model: /home/you/.llms/radiance/muse-glimmer-1.5-30b-superquant-16gb-v1.omni
+      tp: 2
+      tp-wire: exact
+      kv-cache-dtype: i8
+      max-model-len: 1048576
+      max-num-seqs: 3
+      control-vector: disabled
+      reasoning-effort: low
+    muse-glimmer-1.5-30b-iq6r:
+      model: /home/you/.llms/radiance/Muse-Glimmer-1.5-30B-IQ6R-V4-DFlash2.rad
+      tp: 2
+      tp-wire: exact
+      kv-cache-dtype: i8
+      max-model-len: 1048576
+      max-num-seqs: 3
+      control-vector: disabled
+      reasoning-effort: low
+
+# Pyroclast serves NemoChonk Nano 95B-A7B MXFP4_MOE on GPU 0 (x16) only, leaving GPU 1 free
+# for concurrent image and speech generation with zero swapping.
+pyroclast:
   engines:
-    swift: swift.json
-    swift-qwen4: swift-qwen4.json
-  # Holds the engine configs (engine args, tokenizer, model name) and the files they name.
+    nemochonk:
+      model: nemochonk-nano-95b-a7b-mxfp4_moe
+      args:
+        - --model
+        - /home/you/.llms/nemochonk-nano-95b-a7b-mxfp4_moe/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-MXFP4_MOE-00001-of-00002.gguf
+        - --draft
+        - /home/you/.llms/nemochonk-nano-95b-a7b-mxfp4_moe/mtp-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf
+        - --eyes
+        - /home/you/.llms/nemochonk-nano-95b-a7b-mxfp4_moe/mmproj-NemoChonk-Nano-95B-A7B-Preview-Q8_0.gguf
+        - --eyes-memory
+        - file
+        - --slots
+        - "3"
+        - --reserve
+        - "1.5"
+        - --park
+        - "4"
+        - --ram
+        - "44"
+        - --ctx
+        - "1048576"
+  models_dir: ~/.llms
+  ref: 8ffb066a3353fbb77ce2dfbb7a7cafa1d4c233be
+  gpu_targets: gfx1100
+  rocm_version: 7.2.4
+  kernels: nemochonk,nemochonka,nemochonki,nemochonkm,probe
+  gpus: ["0"]
+  env:
+    ROCR_VISIBLE_DEVICES: "GPU-775e3b1e0ebc3176"
+
+strata:
+  engines: {}
   data_dir: ~/.llms/strata
-  ref: 60ae5d102c20aa51bde0eeb77ab4cb21d935973b  # Strata commit to build (v0.2.46)
-  gpu_targets: gfx1100            # AMD GPU architecture (rocminfo | grep gfx)
-  rocm_version: 7.10.0a20251120   # TheRock ROCm wheels for the build and runtime
+  ref: 60ae5d102c20aa51bde0eeb77ab4cb21d935973b
+  gpu_targets: gfx1100
+  rocm_version: 7.10.0a20251120
 
 image:
-  # Engine name -> model id and sd-server args; each runs as Compose service image-<name>
   engines:
-    # Qwen Image 2.1 base: 40 steps, no CFG, EasyCache, 1920x1280 (decodes untiled; 2528x1696 needs VAE tiling)
-    # The Qwen3-VL vision encoder reads reference images for /v1/images/edits; strength 1.0
-    # starts edits from noise, since lower values pin the output to the first image's colors
     qwen-image-base:
       model: qwen-image-2.1-q8_0
       args:
@@ -82,8 +141,6 @@ image:
         - "1920"
         - --height
         - "1280"
-    # Qwen Image 2.1 Turbo: the same encoders and VAE, 8 steps on the checkpoint's own
-    # sigma schedule, no CFG; EasyCache is off since each of the 8 steps is large
     qwen-image-turbo:
       model: qwen-image-2.1-turbo-q8_0
       args:
@@ -116,23 +173,25 @@ image:
         - "1920"
         - --height
         - "1280"
-  models_dir: ~/.llms             # Mounted read-only into every image engine
+  models_dir: ~/.llms
+  gpus: ["1"]
+  env:
+    ROCR_VISIBLE_DEVICES: "GPU-9aaaf506236776a5"
 
-# Kokoro-FastAPI reads replies aloud in Open WebUI, on the CPU only
 tts:
   enabled: true
   voice: af_heart
 
-# Breeze TTS 2 clones voices and reads text aloud in the Studio at /breeze/; it shares the GPU
 speech:
   enabled: true
   data_dir: /home/you/.llms/breeze
+  workers: 2
+  gpus: ["1"]
+  env:
+    ROCR_VISIBLE_DEVICES: "GPU-9aaaf506236776a5"
 
-# Text model the gateway loads when it starts, so the first prompt skips the load
-preload: muse-glimmer-1.5-30b-int4
+preload: nemochonk-nano-95b-a7b-mxfp4_moe
 
-# ZIM archives to download during `loki setup`.
-# Each entry requires a name (used for display) and a direct download URL.
 kiwix_files:
   - name: wikipedia_en_all_nopic
     url: https://download.kiwix.org/zim/wikipedia/wikipedia_en_all_nopic_2025-12.zim

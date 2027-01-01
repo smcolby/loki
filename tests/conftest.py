@@ -7,6 +7,7 @@ import pytest
 
 from loki.config import (
     GATEWAY_SOURCES,
+    PYROCLAST_SOURCES,
     SPEECH_SOURCES,
     KiwixFile,
     LlamaConfig,
@@ -44,6 +45,9 @@ def _isolate_paths(mocker, monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(home))
     mocker.patch("loki.cli.caddyfile_path", return_value=tmp_path / "Caddyfile")
     mocker.patch("loki.cli.env_file_path", return_value=tmp_path / ".env")
+    mocker.patch("loki.cli.llama_env_path", return_value=tmp_path / "llama.env")
+    mocker.patch("loki.cli.radiance_config_path", return_value=tmp_path / "radiance.yaml")
+    mocker.patch("loki.cli.radiance_api_key", return_value="test-radiance-key")
     mocker.patch("loki.cli.engines_compose_path", return_value=tmp_path / "compose.engines.yaml")
     mocker.patch("loki.cli.models_preset_path", return_value=tmp_path / "models.ini")
 
@@ -67,6 +71,17 @@ def speech_sources(mocker, tmp_path) -> Path:
         (source_dir / name).parent.mkdir(parents=True, exist_ok=True)
         (source_dir / name).write_text(f"{name}\n")
     mocker.patch("loki.cli.speech_dir", return_value=source_dir)
+    return source_dir
+
+
+@pytest.fixture(autouse=True)
+def pyroclast_sources(mocker, tmp_path) -> Path:
+    """Give the Pyroclast image tag fixed build inputs under ``tmp_path``."""
+    source_dir = tmp_path / "pyroclast"
+    source_dir.mkdir()
+    for name in PYROCLAST_SOURCES:
+        (source_dir / name).write_text(f"{name}\n")
+    mocker.patch("loki.cli.pyroclast_dir", return_value=source_dir)
     return source_dir
 
 

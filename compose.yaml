@@ -11,6 +11,8 @@ services:
     environment:
       - LOKI_ENGINES=${LOKI_ENGINES:?run loki start to write .env}
       - LOKI_IMAGE_MODELS=${LOKI_IMAGE_MODELS:-}
+      - LOKI_ENGINE_GPUS=${LOKI_ENGINE_GPUS:-}
+      - LOKI_ENGINE_TOKENS=${LOKI_ENGINE_TOKENS:-}
       - LOKI_PRELOAD=${LOKI_PRELOAD:-}
     ports:
       - "${API_PORT:-8090}:8080"
@@ -25,11 +27,18 @@ services:
       context: ./llama
       args:
         LLAMA_CPP_REF: ${LLAMA_CPP_REF:-}
+        RDNA_BOOSTS_REF: ${RDNA_BOOSTS_REF:-}
         GPU_TARGETS: ${LLAMA_GPU_TARGETS:-gfx1100}
         ROCM_VERSION: ${LLAMA_ROCM_VERSION:-7.2.4}
     image: ${LLAMA_IMAGE:?run loki start to write .env}
     container_name: loki-llama
     restart: unless-stopped
+    # Share /dev/shm for RCCL multi-GPU collectives and allow pinned host MoE pools
+    ipc: host
+    ulimits:
+      memlock: -1
+    env_file:
+      - ./llama.env
     # Pass the AMD GPU through to the ROCm runtime.
     devices:
       - /dev/kfd

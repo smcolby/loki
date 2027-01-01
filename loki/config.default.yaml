@@ -1,6 +1,6 @@
 # The local hostname used to reach the server from other devices on your network.
 # Use the .local TLD to enable mDNS resolution without any router configuration.
-# See the README for setup instructions on Linux and macOS.
+# See docs/operations.md for hostname and LOKI_ROOT configuration.
 url: loki.local
 
 # Host ports exposed by the Docker Compose services.
@@ -10,85 +10,102 @@ ports:
   kiwix: 8080    # Port for the Kiwix offline knowledge server.
   api: 8090      # Port for the OpenAI/Anthropic-compatible model API (all engines).
 
-# llama-server runs in a container built for one AMD GPU from a pinned llama.cpp commit.
+# llama-server runs in a container built for AMD GPUs from pinned llama.cpp and rdna-boosts commits.
 llama:
-  # Each subdirectory holding a preset.ini is served as one model (see README).
+  # Each subdirectory holding a preset.ini is served as one model (see docs/llm-engines.md).
   models_dir: ~/.llms
-  ref: b4db4ebf88c515e9d525c4065748741e0912e829  # llama.cpp commit to build (b13489)
+  ref: 96585a55b40f7262bffabb0093e13ed3de24f4e7              # llama.cpp commit to build
+  rdna_boosts_ref: 07868150fafbaf200a1c27c53534810ea3b32b5b  # rdna-boosts commit (v20-96585a55b-r718)
   gpu_targets: gfx1100   # AMD GPU architecture (rocminfo | grep gfx)
   rocm_version: 7.2.4    # ROCm build toolchain and bundled runtime
-  max_loaded: 1          # Models kept in VRAM at once; least recently used is unloaded
-  # Options every model gets unless its preset.ini overrides them
+  max_loaded: 1          # Models loaded in VRAM at once; least recently used is unloaded
+  gpus: ["0"]            # Logical GPU ids claimed in the gateway arbiter (see docs/multi-gpu-and-api.md)
+  # Container environment variables written to llama.env (for example, GPU ordering
+  # via ROCR_VISIBLE_DEVICES and MOE_* host pool tuning).
+  env: {}
+  # Options every model receives unless its preset.ini overrides them
   # (llama-server long option names without the leading dashes).
   defaults:
-    n-gpu-layers: 99     # Keep every layer on the GPU
+    n-gpu-layers: 99     # Offload every layer to the GPU
     fit: "off"           # Fail loudly instead of shrinking context or layers to fit
     flash-attn: "on"
-    cache-type-k: q4_0   # Quantized KV cache for long contexts
-    cache-type-v: q4_0
-    parallel: 1          # One request slot, so the full context goes to it
-    cache-ram: 8192      # MiB of host RAM for reusable prompt prefixes
+    cache-type-k: q8_0   # 8-bit KV cache for long contexts
+    cache-type-v: q8_0
+    parallel: 3          # Three request slots sharing one KV pool
+    kv-unified: true     # Any slot can use the full context pool
+    cache-ram: 16384     # MiB of host RAM for reusable prompt prefixes
+    cache-idle-slots: true
     ctx-checkpoints: 32
 
-# Strata serves mixture-of-experts models (Qwen3.8-Flash-Next and its fine-tunes)
-# behind the same API, one container per engine. Only one engine holds the GPU at
-# a time: the gateway unloads the others before switching.
-strata:
-  # Engine name -> engine config in data_dir (see README); empty leaves Strata out.
-  # Each runs as Compose service strata-<name>, for example:
-  #   qwen: qwen.json
-  #   swift: swift.json
+# Radiance Omni serves .omni and .rad model bundles (single-GPU or multi-GPU tensor parallel)
+# over OpenAI and Anthropic /v1/messages endpoints (see docs/llm-engines.md).
+radiance:
+  enabled: false
+  image: ghcr.io/rkcth/radiance-omni:latest
+  models_dir: ~/.llms/radiance
+  gpu_headroom_mib: 1024
+  gpus: ["0"]
+  env: {}
+  models: {}
+
+# Pyroclast serves single-GPU mixture-of-experts GGUF models with hot-expert caching
+# over OpenAI endpoints (see docs/llm-engines.md).
+pyroclast:
   engines: {}
-  # Holds the engine configs (engine args, tokenizer, model name) and the files they name.
+  models_dir: ~/.llms
+  ref: 8ffb066a3353fbb77ce2dfbb7a7cafa1d4c233be
+  gpu_targets: gfx1100
+  rocm_version: 7.2.4
+  kernels: nemochonk,nemochonka,nemochonki,nemochonkm,probe
+  gpus: ["0"]
+  env: {}
+
+# Strata serves mixture-of-experts models (Qwen3.8-Flash-Next and its fine-tunes)
+# behind the same API, one container per engine (see docs/llm-engines.md).
+strata:
+  # Engine name -> engine config in data_dir; empty leaves Strata out.
+  engines: {}
   data_dir: ~/.llms/strata
   ref: 60ae5d102c20aa51bde0eeb77ab4cb21d935973b  # Strata commit to build (v0.2.46)
   gpu_targets: gfx1100            # AMD GPU architecture (rocminfo | grep gfx)
   rocm_version: 7.10.0a20251120   # TheRock ROCm wheels for the build and runtime
+  gpus: ["0"]
 
-# stable-diffusion.cpp's sd-server generates images at /v1/images/generations, one
-# container per engine. It shares the GPU with the text engines through the gateway
-# and frees its weights after each image (--params-backend disk).
+# stable-diffusion.cpp's sd-server generates and edits images at /v1/images/*, one
+# container per engine (see docs/image-generation.md).
 image:
-  # Engine name -> model id and sd-server arguments; empty leaves image generation out.
-  # Each runs as Compose service image-<name>, for example:
-  #   qwen:
-  #     model: qwen-image-2.1-q8_0
-  #     args: [--diffusion-model, /home/you/.llms/qwen-image-2.1/qwen-image-2.1-Q8_0.gguf,
-  #            --llm, ..., --llm_vision, ..., --vae, ..., --params-backend, disk, --diffusion-fa,
-  #            --strength, "1.0", --ref-image-args, vae_input_max_pixels=1048576]
   engines: {}
-  models_dir: ~/.llms     # Holds the model files the engines name; mounted read-only
+  models_dir: ~/.llms     # Model files mounted read-only at the same absolute path
   ref: 3f8527a46c54ecf4cb4ed6003da8e8982283c73c  # stable-diffusion.cpp commit to build
   gpu_targets: gfx1100    # AMD GPU architecture (rocminfo | grep gfx)
   rocm_version: 7.2.4     # ROCm build toolchain and bundled runtime
+  gpus: ["0"]
+  env: {}
 
-# Kokoro-FastAPI reads replies aloud in Open WebUI. It runs on the CPU, so playing
-# a reply never unloads the chat model. Point Open WebUI's text-to-speech settings
-# at http://kokoro:8880/v1 (see README).
+# Kokoro-FastAPI reads replies aloud in Open WebUI on the CPU only (see docs/speech-and-tts.md).
 tts:
   enabled: false
   image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.9.0  # Kokoro-FastAPI release
-  voice: af_heart        # Voice used when a request names none
+  voice: af_heart        # Voice used when a request omits one
 
-# Breeze TTS 2 clones voices and reads text aloud in a web Studio at /breeze/. It loads
-# when you generate speech and shares the GPU with every other engine, so using it
-# unloads the chat model and the next chat request unloads Breeze. Its weights and code
-# are licensed for research and non-commercial use only. Put the checkpoint
-# (BreezeBlue/Breeze-TTS-2 on Hugging Face) in <data_dir>/model; voices, saved audio,
-# and compile caches are kept beside it.
+# Breeze TTS 2 clones voices and narrates long text in a web Studio at /breeze/
+# (see docs/speech-and-tts.md). Weights and generated audio are research and
+# non-commercial use only.
 speech:
   enabled: false
   data_dir: ~/.llms/breeze  # model/, library/ (voices and audio), cache/
   ref: a43d19e718b322e1cb3b2aa66f6d37d7945f4b21  # Breeze inference code commit to build
   rocm_version: 7.2.4    # ROCm release of the PyTorch base image
   torch_version: 2.9.1   # PyTorch release of the base image; Breeze pins 2.9.1
+  workers: 1             # 2 runs two Breeze processes concurrently during narration jobs
+  gpus: ["0"]
+  env: {}
   args:                  # Extra breeze_infer.api options
-    - --fast-depth-decoder  # Roughly doubles generation speed; other fast stages add no speed
+    - --fast-depth-decoder  # Roughly doubles generation speed on RX 7900 XTX
 
 # Text model the gateway loads when it starts, so the first prompt skips the load.
-# It stays loaded until a request for another model swaps it out. Leave it out to
-# load nothing until the first request, for example:
-#   preload: muse-glimmer-1.5-30b-int4
+# Leave it out to load nothing until the first request, for example:
+#   preload: nemochonk-nano-95b-a7b-mxfp4_moe
 
 # ZIM archives to download during `loki setup`.
 # Each entry requires a name (used for display) and a direct download URL.

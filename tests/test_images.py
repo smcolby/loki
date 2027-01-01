@@ -7,7 +7,14 @@ replaces ``loki.cli._missing_services`` with a stub.
 import subprocess
 
 from loki.cli import _build_services, _images, _missing_services
-from loki.config import ImageConfig, ImageEngineConfig, SpeechConfig, gateway_tag
+from loki.config import (
+    ImageConfig,
+    ImageEngineConfig,
+    PyroclastConfig,
+    PyroclastEngineConfig,
+    SpeechConfig,
+    gateway_tag,
+)
 
 LLAMA = "loki-llama:gfx1100-rocm7.2.4-abc123"
 STRATA = "loki-strata:gfx1100-rocm7.10.0a20251120-60ae5d102c20aa51bde0eeb77ab4cb21d935973b"
@@ -146,3 +153,30 @@ def test_build_services_builds_the_speech_engine_through_its_service(mocker, sam
 
     assert _build_services(sample_config, ["speech"]) is True
     assert mock_run.call_args.args[0][-2:] == ["build", "speech-breeze"]
+
+
+def test_missing_services_includes_pyroclast_only_with_engines(mocker, sample_config):
+    """The Pyroclast image is checked only when Pyroclast engines are configured."""
+    _inspect(mocker, set())
+
+    assert "pyroclast" not in _missing_services(sample_config)
+
+    sample_config.pyroclast = PyroclastConfig(
+        engines={"nemochonk": PyroclastEngineConfig(model="nemochonk-mxfp4")}
+    )
+    assert _missing_services(sample_config) == ["gateway", "llama", "pyroclast"]
+
+
+def test_build_services_builds_pyroclast_through_its_first_engine(mocker, sample_config):
+    """The shared Pyroclast image is built once through its first configured service."""
+    sample_config.pyroclast = PyroclastConfig(
+        engines={"nemochonk": PyroclastEngineConfig(model="nemochonk-mxfp4")}
+    )
+    mock_run = mocker.patch(
+        "loki.cli.subprocess.run",
+        autospec=True,
+        return_value=subprocess.CompletedProcess(args=[], returncode=0),
+    )
+
+    assert _build_services(sample_config, ["pyroclast"]) is True
+    assert mock_run.call_args.args[0][-2:] == ["build", "pyroclast-nemochonk"]

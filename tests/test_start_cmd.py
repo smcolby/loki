@@ -41,6 +41,16 @@ def test_start_writes_env_file(mocker, sample_config, tmp_path):
     assert "LLAMA_CPP_REF=abc123" in (tmp_path / ".env").read_text()
 
 
+def test_start_writes_llama_env_file(mocker, sample_config, tmp_path):
+    """The start command writes llama.env so container env entries reach llama-server."""
+    sample_config.llama.env = {"ROCR_VISIBLE_DEVICES": "GPU-a,GPU-b"}
+    mocker.patch("loki.cli.load_config", return_value=sample_config)
+
+    CliRunner().invoke(cli, ["start"])
+
+    assert "ROCR_VISIBLE_DEVICES=GPU-a,GPU-b" in (tmp_path / "llama.env").read_text()
+
+
 def test_start_aborts_on_invalid_preset(mocker, sample_config, tmp_path, write_preset):
     """The start command exits without starting the stack when a preset is invalid."""
     mocker.patch("loki.cli.load_config", return_value=sample_config)

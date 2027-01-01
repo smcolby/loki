@@ -1,8 +1,8 @@
 [
   {
-    "id": "muse-glimmer-1.5-30b-int4",
+    "id": "nemochonk-nano-95b-a7b-mxfp4_moe",
     "base_model_id": null,
-    "name": "muse-glimmer-1.5-30b-int4",
+    "name": "nemochonk-nano-95b-a7b-mxfp4_moe",
     "meta": {
       "profile_image_url": "/static/favicon.png",
       "description": null,
@@ -41,62 +41,15 @@
     },
     "params": {
       "function_calling": "native",
-      "compact_token_threshold": 183500,
+      "compact_token_threshold": 262144,
       "reasoning_effort": "low"
     },
     "is_active": true
   },
   {
-    "id": "swift-qwen3.8-flash-next-iq3_xxs",
+    "id": "muse-glimmer-1.5-30b-superquant",
     "base_model_id": null,
-    "name": "swift-qwen3.8-flash-next-iq3_xxs",
-    "meta": {
-      "profile_image_url": "/static/favicon.png",
-      "description": null,
-      "capabilities": {
-        "file_context": true,
-        "vision": false,
-        "file_upload": true,
-        "web_search": true,
-        "image_generation": true,
-        "code_interpreter": true,
-        "citations": true,
-        "status_updates": true,
-        "builtin_tools": true
-      },
-      "knowledge": null,
-      "suggestion_prompts": null,
-      "tags": [],
-      "builtinTools": {
-        "time": true,
-        "memory": false,
-        "chats": true,
-        "notes": false,
-        "knowledge": false,
-        "channels": false,
-        "web_search": true,
-        "image_generation": true,
-        "code_interpreter": true,
-        "calendar": false,
-        "automations": false,
-        "tasks": false,
-        "user_input": false
-      },
-      "toolIds": [
-        "local_kiwix_search"
-      ]
-    },
-    "params": {
-      "function_calling": "native",
-      "compact_token_threshold": 183500,
-      "reasoning_effort": "low"
-    },
-    "is_active": true
-  },
-  {
-    "id": "swift-qwen4-35b-a3b-q3_k_xl",
-    "base_model_id": null,
-    "name": "swift-qwen4-35b-a3b-q3_k_xl",
+    "name": "muse-glimmer-1.5-30b-superquant",
     "meta": {
       "profile_image_url": "/static/favicon.png",
       "description": null,
@@ -135,7 +88,54 @@
     },
     "params": {
       "function_calling": "native",
-      "compact_token_threshold": 183500,
+      "compact_token_threshold": 262144,
+      "reasoning_effort": "low"
+    },
+    "is_active": true
+  },
+  {
+    "id": "muse-glimmer-1.5-30b-iq6r",
+    "base_model_id": null,
+    "name": "muse-glimmer-1.5-30b-iq6r",
+    "meta": {
+      "profile_image_url": "/static/favicon.png",
+      "description": null,
+      "capabilities": {
+        "file_context": true,
+        "vision": true,
+        "file_upload": true,
+        "web_search": true,
+        "image_generation": true,
+        "code_interpreter": true,
+        "citations": true,
+        "status_updates": true,
+        "builtin_tools": true
+      },
+      "knowledge": null,
+      "suggestion_prompts": null,
+      "tags": [],
+      "builtinTools": {
+        "time": true,
+        "memory": false,
+        "chats": true,
+        "notes": false,
+        "knowledge": false,
+        "channels": false,
+        "web_search": true,
+        "image_generation": true,
+        "code_interpreter": true,
+        "calendar": false,
+        "automations": false,
+        "tasks": false,
+        "user_input": false
+      },
+      "toolIds": [
+        "local_kiwix_search"
+      ]
+    },
+    "params": {
+      "function_calling": "native",
+      "compact_token_threshold": 262144,
       "reasoning_effort": "low"
     },
     "is_active": true
